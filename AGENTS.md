@@ -203,7 +203,11 @@ Release steps:
       An `@claude` follow-up also needs write access, and it writes only to the PR where it was posted.
     - It stops if the tag exists or if the Publish PR is merged.
       The job checks the tag, the merged PR, and the branch after it gets the `publish-pr-<version>` lock.
-      It also checks that the release issue still has the `claude` label and the title of the same version.
+      It also checks that the release issue still has the title of the same version,
+      and that the last change of its `claude` label is the addition by the sender of the run.
+      After a removal, the label of another user is a new approval, which its own run checks.
+      It finds the Publish PR by the owner-qualified branch on all the result pages, into `main` or a backport branch.
+      When more than one PR is open from the branch, the label run stops: use `@claude` on the intended PR.
       Only a 404 means that the tag or the branch does not exist: any other error stops the run.
       Thus, a run that waited in the queue continues the branch or the PR that the run ahead of it made.
     - To continue on the same branch, remove the `claude` label from the issue and add it again,

@@ -170,6 +170,7 @@ jobs:
                   REPO: ${{ github.repository }}
                   EVENT: ${{ github.event_name }}
                   NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+                  SENDER: ${{ github.event.sender.login }}
               run: |
                   set -euo pipefail
                   # Only a confirmed 404 means that a ref does not exist.
@@ -185,15 +186,18 @@ jobs:
                       echo "::error::Could not read the $1 ref."
                       exit 1
                   }
-                  # The first PR in a state (`$1`) from the Publish branch in this repository,
-                  # into a base (`$2`, any base when empty).
+                  # The numbers of the open (`open`) or merged (`merged`) PRs from the Publish branch
+                  # in this repository, into any base, one on each line.
+                  # The owner-qualified head filters on the server, and all the pages are read.
                   publish_prs() {
-                      gh pr list --head "${CLAUDE_BRANCH}" --state "$1" --limit 20 \
-                          --json number,isCrossRepository,headRefName,baseRefName \
-                          | jq -r --arg branch "${CLAUDE_BRANCH}" --arg base "$2" \
-                              '[.[] | select(.isCrossRepository == false and .headRefName == $branch
-                                  and ($base == "" or .baseRefName == $base)) | .number]
-                              | sort | .[0] // empty'
+                      local state=closed
+                      [ "$1" = open ] && state=open
+                      gh api --paginate \
+                          "repos/${REPO}/pulls?state=${state}&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
+                          | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" --arg state "$1" \
+                              'add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch
+                                  and ($state == "open" or .merged_at != null)) | .number' \
+                          | sort -n
                   }
                   pr=
                   if [ "${EVENT}" = "issues" ]; then
@@ -210,6 +214,18 @@ jobs:
                       fi
                       if [ "$(jq '[.labels[].name] | index("claude") != null' <<<"${current}")" != "true" ]; then
                           echo "::error::The release issue #${ISSUE} no longer has the claude label."
+                          exit 1
+                      fi
+                      # The approval is the label that `prepare` checked: the last change of the `claude` label
+                      # must be its addition by the same sender.
+                      # After a removal, another user's label is a new approval, and its own run checks it.
+                      last="$(gh api --paginate "repos/${REPO}/issues/${ISSUE}/timeline?per_page=100" \
+                          | jq -rs '[add // [] | .[]
+                              | select((.event == "labeled" or .event == "unlabeled") and .label.name == "claude")]
+                              | last // empty | "\(.event) \(.actor.login)"')"
+                      if [ "${last}" != "labeled ${SENDER}" ]; then
+                          echo "::error::The last claude label change on #${ISSUE} is not its addition by ${SENDER}:"
+                          echo "${last:-no label event}."
                           exit 1
                       fi
                   else
@@ -233,7 +249,7 @@ jobs:
                   fi
                   # A merged Publish PR is done: the next step is the tag, not another commit.
                   # This holds after the branch is deleted, too, and for a PR into any base.
-                  merged="$(publish_prs merged '')"
+                  merged="$(publish_prs merged | sed -n 1p)"
                   if [ -n "${merged}" ]; then
                       echo "::error::The Publish PR #${merged} from ${CLAUDE_BRANCH} is already merged."
                       exit 1
@@ -242,9 +258,17 @@ jobs:
                   if ref_exists "heads/${CLAUDE_BRANCH}"; then
                       resume=true
                       if [ "${EVENT}" = "issues" ]; then
-                          # The open Publish PR into `main`
+                          # The open Publish PR, into `main` or a backport branch
                           # (empty when Claude stopped before opening it, or it was closed).
-                          pr="$(publish_prs open main)"
+                          # With more than one, the label cannot select the PR, so the maintainer uses a follow-up.
+                          open="$(publish_prs open)"
+                          if [ "$(grep -c . <<<"${open}")" -gt 1 ]; then
+                              echo "::error::More than one PR is open from ${CLAUDE_BRANCH}:"
+                              echo "${open}"
+                              echo "Post the @claude request on the intended Publish PR."
+                              exit 1
+                          fi
+                          pr="${open}"
                       fi
                   elif [ "${EVENT}" != "issues" ]; then
                       echo "::error::The ${CLAUDE_BRANCH} branch does not exist."
@@ -552,13 +576,23 @@ jobs:
                       ${{ github.event_name == 'issues' && needs.prepare.outputs.issue
                       || github.event.issue.number || github.event.pull_request.number }}
                   RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+                  REPO: ${{ github.repository }}
+                  # The PR that the `state` step selected (empty when it was not open yet).
+                  SELECTED: ${{ steps.state.outputs.pr }}
               run: |
                   set -euo pipefail
-                  pr="$(gh pr list --head "${CLAUDE_BRANCH}" --state open --limit 20 \
-                      --json url,isCrossRepository,headRefName \
-                      | jq -r --arg branch "${CLAUDE_BRANCH}" \
-                          '[.[] | select(.isCrossRepository == false and .headRefName == $branch) | .url]
-                          | .[0] // empty')"
+                  # The selected PR, or else the only open PR from the Publish branch in this repository,
+                  # by the same owner-qualified, paginated lookup as the `state` step.
+                  if [ -n "${SELECTED}" ]; then
+                      pr="$(gh pr view "${SELECTED}" --json state,url \
+                          | jq -r 'select(.state == "OPEN") | .url')"
+                  else
+                      pr="$(gh api --paginate \
+                          "repos/${REPO}/pulls?state=open&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
+                          | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" \
+                              '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch)
+                                  | .html_url] | if length == 1 then .[0] else empty end')"
+                  fi
                   if [ -n "${pr}" ]; then
                       echo "::notice::Publish PR: ${pr}"
                       exit 0
