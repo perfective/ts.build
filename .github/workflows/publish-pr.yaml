@@ -335,7 +335,15 @@ jobs:
                   node-version: '26.13.1'
 
             - name: Install dependencies
-              run: npm ci --ignore-scripts
+              run: |
+                  # Run npm with an allowlist of variables, not the environment of the step.
+                  # The job has `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
+                  # and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the App token.
+                  # `env -i` also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
+                  isolated_npm() {
+                      env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
+                  }
+                  isolated_npm ci --ignore-scripts
 
             # The mechanical part of the Publish commit; Claude writes the changelog, READMEs, and roadmap.
             # An existing branch already has the version, unless it stopped before the Publish commit.
@@ -346,8 +354,12 @@ jobs:
               id: bump
               run: |
                   set -euo pipefail
+                  # The same allowlist as in the install step.
+                  isolated_npm() {
+                      env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
+                  }
                   if [ "$(jq -r .version package.json)" != "${VERSION}" ]; then
-                      npm version "${VERSION}" --no-git-tag-version
+                      isolated_npm version "${VERSION}" --no-git-tag-version
                       echo "bumped=true" >> "${GITHUB_OUTPUT}"
                   else
                       echo "bumped=false" >> "${GITHUB_OUTPUT}"

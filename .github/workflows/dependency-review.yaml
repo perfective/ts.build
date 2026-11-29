@@ -130,7 +130,14 @@ jobs:
             - name: Install dependencies
               id: install
               run: |
-                  if npm ci --ignore-scripts || npm install --ignore-scripts; then
+                  # Run npm with an allowlist of variables, not the environment of the step.
+                  # The job has `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
+                  # and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the App token.
+                  # `env -i` also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
+                  isolated_npm() {
+                      env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
+                  }
+                  if isolated_npm ci --ignore-scripts || isolated_npm install --ignore-scripts; then
                       echo "note=The dependencies are installed." >> "${GITHUB_OUTPUT}"
                       echo "failed=false" >> "${GITHUB_OUTPUT}"
                   else
