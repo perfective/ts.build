@@ -91,8 +91,8 @@ jobs:
 
                   # On a Renovate PR, Dependency Review can still push to the branch. Wait for it to finish.
                   # The review waits for the `claude-<number>` lock, and a Claude job can hold it for a long time.
-                  # When the review is still active after the wait, the fix job queues behind it in the same lock,
-                  # and checks after it gets the lock that the reviewed commit is still the branch tip.
+                  # When the review is still active after the wait, the fix or report job queues behind it
+                  # in the same lock. After it gets the lock, it checks that the reviewed commit is still the tip.
                   if [ "${kind}" = "dependency" ]; then
                       for _ in $(seq 1 60); do
                           runs="/repos/${REPO}/actions/workflows/dependency-review.yaml/runs?head_sha=${sha}"
@@ -643,6 +643,13 @@ jobs:
         name: Report the remaining findings
         needs: route
         if: needs.route.outputs.action == 'report'
+        # The same lock as the fix job: on a Renovate PR, the report waits behind a Dependency Review
+        # that is still active, and does not report findings that the review can still change.
+        concurrency:
+            group: claude-${{ needs.route.outputs.lock }}
+            cancel-in-progress: false
+            # Every job in a `claude-<number>` group needs it: a job with the default queue cancels the pending ones.
+            queue: max
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
@@ -658,6 +665,12 @@ jobs:
                   SHA: ${{ needs.route.outputs.sha }}
               run: |
                   set -euo pipefail
+                  # Another job can push while this job waits for the lock. Then a new Cursor review follows.
+                  current="$(gh pr view "${PR}" --json headRefOid --jq '.headRefOid')"
+                  if [ "${current}" != "${SHA}" ]; then
+                      echo "The branch moved past the reviewed commit to ${current}. A new review follows."
+                      exit 0
+                  fi
                   gh pr comment "${PR}" --body "$(printf '%s\n%s\n\n%s\n\n%s\n' \
                       "Cursor findings remain on \`${SHA}\` after two fix rounds." \
                       '**NEEDS HUMAN**: examine the open Cursor threads.' \

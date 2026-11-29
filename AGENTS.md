@@ -514,7 +514,7 @@ It does not push to other PRs.
     - The reviewed head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
     - On a Renovate PR, Dependency Review on that head did not push a new commit.
       The job waits up to 30 minutes for Dependency Review on that head.
-      When the review is still waiting for the `claude-<number>` lock after that, the fix job waits behind it,
+      When the review is still waiting for the `claude-<number>` lock after that, the fix or report job waits behind it,
       and after it gets the lock, it checks that the reviewed commit is still the branch tip.
 - In rounds 1 and 2, Claude verifies each finding against the reviewed commit, and fixes the correct findings
   in one signed commit.
@@ -645,6 +645,7 @@ Thus, the maintainer must examine each workflow change.
 - Workflow Change uses its own `workflow-change-<number>` group, and a newer run cancels the running one.
 - Cursor Review uses its own `cursor-review-<number>` group, and a newer head cancels the waiting request.
 - The route job of Cursor Fix uses `cursor-fix-route-<number>`.
+  Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.
 - Issue Queue uses one `issue-queue` group for all queues, with `queue: max`.
   A job that waits sees the labels that the job before it added.
 
