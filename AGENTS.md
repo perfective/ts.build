@@ -617,7 +617,9 @@ The agent configuration on a PR branch also changes what the agents do:
 
 - On a PR event, the Claude action restores `.claude/`, `.mcp.json`, `CLAUDE.md`, and `AGENTS.md`
   from the base branch, for each value of `restrict_untrusted_prs`.
-  That input controls only the denied commands and the restore of `.npmrc`, `package.json`, and `node_modules`.
+  That input does not turn off this restore.
+  For an untrusted PR author, it also turns off git hooks and Git LFS downloads, adds the denied commands,
+  and restores the tool config: `.npmrc`, `bunfig.toml`, `node_modules`, and the command fields of `package.json`.
   But `.claude/skills` is a link to `.agents/skills`, so Claude loads the skills of the PR branch.
 - A Publish PR run that starts from the release issue has no PR context, so the action restores nothing.
   Thus, a hook in `.claude/settings.json` on the `publish-vX.Y.Z` branch runs in that run, with the App token.
