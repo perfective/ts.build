@@ -608,22 +608,39 @@ When an agent writes an issue with work for more than one PR, it does these step
 
 ### Workflow Change
 
-[Workflow Change](.github/workflows/workflow-change.yaml) runs on PRs that change `.github/workflows/**`.
+[Workflow Change](.github/workflows/workflow-change.yaml) runs on PRs that change the workflows
+or the agent configuration:
+`.github/workflows/**`, `.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
+and `renovate.json`.
 A PR from a branch in this repository runs its own version of its workflows, with the repository secrets.
-Thus, the maintainer must examine each workflow change.
+The agent configuration on a PR branch also changes what the agents do:
+
+- On a PR event, the Claude action restores `.claude/`, `.mcp.json`, `CLAUDE.md`, and `AGENTS.md`
+  from the base branch, for each value of `restrict_untrusted_prs`.
+  That input does not turn off this restore.
+  For an untrusted PR author, it also turns off git hooks and Git LFS downloads, adds the denied commands,
+  and restores the tool config: `.npmrc`, `bunfig.toml`, `node_modules`, and the command fields of `package.json`.
+  But `.claude/skills` is a link to `.agents/skills`, so Claude loads the skills of the PR branch.
+- A Publish PR run that starts from the release issue has no PR context, so the action restores nothing.
+  Thus, a hook in `.claude/settings.json` on the `publish-vX.Y.Z` branch runs in that run, with the App token.
+- Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
+- Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
+
+The maintainer must examine each of these changes.
 
 - The job labels the PR `workflow-change` and fails.
-  The step summary lists the changed workflow files and the commits that change them.
+  The step summary lists the changed files and the commits that change them.
+- Keep the `paths` filter and the `watched_path` list of the step the same.
 - If nobody expected the change, rotate `CLAUDE_CODE_OAUTH_TOKEN` and the other repository secrets.
 - The job uses `pull_request_target`, so it runs from `main`.
   It never checks out or runs PR code, and it uses no secrets.
   Keep it that way: a checkout of the PR head in this job runs PR code with a write token.
-- The job runs only when the PR's diff with its base changes a workflow file.
+- The job runs only when the PR's diff with its base changes a watched file.
   A later push that drops that change from the diff does not start the job, so the latest head has no red check.
   The `workflow-change` label stays, and it is the signal that remains.
 - The check does not turn green after the maintainer examines the change.
 - Do not make `Flag workflow changes` a required check.
-  It always fails on a workflow change, and a required check that is filtered by path stays pending on other PRs.
+  It always fails on a watched change, and a required check that is filtered by path stays pending on other PRs.
 
 ### Concurrency
 

@@ -5,18 +5,36 @@ on:
     # Checking out the PR head in a `pull_request_target` job would run PR code with a write token.
     pull_request_target:
         types: [opened, reopened, synchronize]
-        # Matched against the PR's diff with its base: a later push whose diff no longer changes a workflow
+        # Matched against the PR's diff with its base: a later push whose diff no longer changes a watched file
         # does not start this job, so the label is the signal that remains.
+        # The agent configuration is watched too.
+        # On a PR event, the Claude action restores `.claude/`, `.mcp.json`, `CLAUDE.md`, and `AGENTS.md`
+        # from the base branch, for each value of `restrict_untrusted_prs`.
+        # But `.claude/skills` links to `.agents/skills`, so Claude loads the skills of the PR branch.
+        # A Publish PR run from the release issue has no PR context, so the action restores nothing,
+        # and a hook in `.claude/settings.json` on the Publish branch runs with the App token.
+        # Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
+        # Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
+        # Keep this list the same as `watched_path` in the step below.
         paths:
             - '.github/workflows/**'
+            - '.claude/**'
+            - '.agents/**'
+            - '.cursor/**'
+            - 'AGENTS.md'
+            - 'CLAUDE.md'
+            - '.mcp.json'
+            - 'renovate.json'
 
 permissions: {}
 
 jobs:
     # A PR that changes a workflow runs its own version of that workflow, with the repository secrets
-    # (`CLAUDE_CODE_OAUTH_TOKEN`). This job does not block that run: it makes the change visible,
+    # (`CLAUDE_CODE_OAUTH_TOKEN`). A PR that changes the agent configuration changes what Claude and Cursor
+    # do on its branch, and what Renovate does after the merge.
+    # This job does not block those runs: it makes the change visible,
     # so the maintainer reviews it and rotates the secrets when nobody expected the change.
-    # Keep this check out of the required checks: it always fails on a workflow change,
+    # Keep this check out of the required checks: it always fails on a watched change,
     # and a path-filtered required check stays pending on every other PR.
     flag:
         name: Flag workflow changes
@@ -34,7 +52,7 @@ jobs:
             # Only the PR number and the repository go into the script, through `env`.
             # The PR title, body, and branch name are never used.
             # Every API call runs outside `if`, so `set -e` fails the step on a 403, a rate limit, or a `jq` error.
-            - name: Label the PR and list the workflow changes
+            - name: Label the PR and list the workflow and agent configuration changes
               working-directory: ${{ runner.temp }}
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -44,14 +62,18 @@ jobs:
               run: |
                   set -euo pipefail
                   # A rename keeps the old path in `previous_filename`: a move out of the directory counts too.
-                  workflow='def workflow: (.filename // "" | startswith(".github/workflows/"))
-                      or (.previous_filename // "" | startswith(".github/workflows/"));'
+                  # Keep `watched_path` the same as the `paths` filter above.
+                  watched='def watched_path: . as $p
+                          | ([".github/workflows/", ".claude/", ".agents/", ".cursor/"]
+                              | any(. as $dir | $p | startswith($dir)))
+                          or (["AGENTS.md", "CLAUDE.md", ".mcp.json", "renovate.json"] | any(. == $p));
+                      def watched: (.filename // "" | watched_path) or (.previous_filename // "" | watched_path);'
                   files="$(gh api --paginate "/repos/${REPO}/pulls/${NUMBER}/files?per_page=100" \
-                      --jq "${workflow}"' .[] | select(workflow)
+                      --jq "${watched}"' .[] | select(watched)
                           | "\(.status) \(.filename)"
                               + (if .previous_filename then " (from \(.previous_filename))" else "" end)')"
                   if [ -z "${files}" ]; then
-                      echo "PR #${NUMBER} changes no workflow file."
+                      echo "PR #${NUMBER} changes no workflow or agent configuration file."
                       exit 0
                   fi
                   total="$(gh api "/repos/${REPO}/pulls/${NUMBER}" --jq '.commits')"
@@ -61,8 +83,8 @@ jobs:
                   for sha in ${commits}; do
                       # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
                       line="$(gh api --paginate --slurp "/repos/${REPO}/commits/${sha}?per_page=100" \
-                          | jq -r "${workflow}"'
-                              if [.[].files[]] | any(workflow)
+                          | jq -r "${watched}"'
+                              if [.[].files[]] | any(watched)
                               then "\(.[0].sha) (author \(.[0].author.login // .[0].commit.author.name),"
                                   + " committer \(.[0].committer.login // .[0].commit.committer.name))"
                               else empty end')"
@@ -70,11 +92,13 @@ jobs:
                           touching="${touching}${line}"$'\n'
                       fi
                   done
-                  gh label create workflow-change --color B60205 \
-                      --description "The PR changes a GitHub Actions workflow" 2> /dev/null || true
+                  # `--force` also updates the description of an existing label.
+                  gh label create workflow-change --color B60205 --force \
+                      --description "The PR changes a GitHub Actions workflow or the agent configuration" \
+                      2> /dev/null || true
                   gh pr edit "${NUMBER}" --add-label workflow-change
                   {
-                      echo "## Workflow files changed"
+                      echo "## Workflow and agent configuration files changed"
                       echo
                       echo '```text'
                       echo "${files}"
@@ -91,8 +115,10 @@ jobs:
                           echo "Check the other commits by hand."
                       fi
                       echo
-                      echo "This PR's own workflow runs had access to the repository secrets."
+                      echo "This PR's own workflow runs had access to the repository secrets,"
+                      echo "and the agent runs on its branch used its agent configuration."
                       echo "Review the change. If nobody expected it, rotate the secrets."
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  echo "::error::PR #${NUMBER} changes workflow files. Review them before merging."
+                  echo "::error::PR #${NUMBER} changes workflow or agent configuration files." \
+                      "Review them before merging."
                   exit 1
