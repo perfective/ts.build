@@ -512,7 +512,10 @@ It does not push to other PRs.
     - Cursor reviewed the current head of the PR.
       If the PR has a newer head, Cursor reviews that head, and the job does nothing.
     - The reviewed head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
-    - On a Renovate PR, Dependency Review on that head is finished.
+    - On a Renovate PR, Dependency Review on that head did not push a new commit.
+      The job waits up to 30 minutes for Dependency Review on that head.
+      When the review is still waiting for the `claude-<number>` lock after that, the fix or report job waits behind it,
+      and after it gets the lock, it checks that the reviewed commit is still the branch tip.
 - In rounds 1 and 2, Claude verifies each finding against the reviewed commit, and fixes the correct findings
   in one signed commit.
   The fix push starts a new Cursor review.
@@ -520,6 +523,8 @@ It does not push to other PRs.
   It reports the remaining findings as **NEEDS HUMAN** and adds `help wanted`.
 - Each round adds a `cursor-fix-round` marker comment, and a report adds a `cursor-fix-report` marker.
   The markers count the rounds, and they stop a second run for the same head.
+  The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
+  a second Cursor summary on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
   A step before Claude saves the open findings of the reviewed commit to a file.
   Claude writes its replies to `cursor-replies.json` in the checkout.
@@ -622,18 +627,27 @@ Thus, the maintainer must examine each workflow change.
 
 ### Concurrency
 
-- The `claude` job of the Claude workflow uses the `claude-<number>` group.
+- Each job that writes to a branch uses the `claude-<number>` group:
+  the `claude` job of the Claude workflow, the review job of Dependency Review, and the fix job of Cursor Fix.
   This group runs one job at a time for the same issue or PR.
 - For Claude issue work, use the issue number.
   For other work, use the PR number.
 - The group puts pending runs in a queue with `queue: max`.
-- Dependency Review uses its own `dependency-review-<number>` group.
-  A newer review cancels the running review in that group.
+  Each job in the group needs `queue: max`, because a job with the default queue cancels the pending ones.
+  GitHub does not allow `cancel-in-progress: true` with `queue: max`.
+- The Claude workflow finds the open PR of an issue in the `claude` job, after the job gets the lock.
+  Thus, a request that waited behind another request on the same issue sees the PR that the first run opened,
+  and does not open a second issue branch and PR.
+  The `resolve` job before the lock reads only the event and the author and the branch of the PR.
+- Before its review job, Dependency Review cancels the older unfinished Dependency Review runs of the PR
+  in a job outside the lock.
+  Thus, a new Renovate push or a `claude-review` label replaces an older review, also one that waits in the queue.
+  A running Claude or Cursor Fix job on the branch is not canceled: the review starts after it.
+  When a cancel fails, the job checks the older run again, and fails if that run is still active.
 - Workflow Change uses its own `workflow-change-<number>` group, and a newer run cancels the running one.
 - Cursor Review uses its own `cursor-review-<number>` group, and a newer head cancels the waiting request.
-- The fix job of Cursor Fix uses the `claude-<number>` group, so it does not write to a branch
-  at the same time as the Claude workflow.
-  Its route job uses `cursor-fix-route-<number>`.
+- The route job of Cursor Fix uses `cursor-fix-route-<number>`.
+  Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.
 - Issue Queue uses one `issue-queue` group for all queues, with `queue: max`.
   A job that waits sees the labels that the job before it added.
 

@@ -12,6 +12,8 @@ on:
 jobs:
     # The lock for this work: the issue number for an issue, or for a PR that Claude opened for an issue
     # (its branch is `feature/issue-<number>-...`); the PR number for any other PR.
+    # This job runs before the lock: it reads only what a run in the lock cannot change
+    # (the event, and the author and the branch of the PR). The `claude` job finds the issue PR after it gets the lock.
     resolve:
         name: Find the work to lock
         # Start on an `@claude` mention or the `claude` label from a maintainer.
@@ -48,7 +50,6 @@ jobs:
         timeout-minutes: 5
         outputs:
             lock: ${{ steps.lock.outputs.lock }}
-            claude-args: ${{ steps.lock.outputs.claude-args }}
             # A PR that Claude opened for an issue, from a branch in this repository (empty otherwise).
             claude-pr: ${{ steps.lock.outputs.claude-pr }}
             # A PR from a fork: `allow_fork_prs` refuses it, and the action stops without a `conclusion` output.
@@ -69,7 +70,6 @@ jobs:
               run: |
                   set -euo pipefail
                   lock="${NUMBER}"
-                  claude_args=
                   claude_pr=
                   fork=false
                   if [ "${IS_PR}" = "true" ]; then
@@ -87,32 +87,9 @@ jobs:
                           lock="${issue}"
                           claude_pr="${NUMBER}"
                       fi
-                  else
-                      # On an issue, the action checks out `main` and starts a new branch:
-                      # it cannot work on the branch of a PR that Claude already opened for the issue.
-                      # Then Claude does not commit, and asks for the request on the PR instead.
-                      pr="$(gh api --paginate "/repos/${REPO}/pulls?state=open&per_page=100" \
-                          | jq -rs --arg repo "${REPO}" --arg prefix "feature/issue-${NUMBER}-" '
-                              [.[][]
-                                  | select(.user.login == "claude[bot]"
-                                      and .head.repo.full_name == $repo
-                                      and (.head.ref | startswith($prefix)))
-                                  | .number]
-                              | max // empty')"
-                      if [ -n "${pr}" ]; then
-                          note="Issue #${NUMBER} already has an open PR, #${pr}, and this run is on the issue,"
-                          note="${note} so it cannot work on that PR branch. Do not commit or push."
-                          note="${note} Answer on the issue, and ask the maintainer to repeat the request"
-                          note="${note} as an @claude comment on PR #${pr}, where the workflow checks out its branch."
-                          # Single quotes: the note has no single quotes.
-                          claude_args="--disallowedTools mcp__github_file_ops__commit_files"
-                          claude_args="${claude_args} mcp__github_file_ops__delete_files"
-                          claude_args="${claude_args} --append-system-prompt '${note}'"
-                      fi
                   fi
                   {
                       echo "lock=${lock}"
-                      echo "claude-args=${claude_args}"
                       echo "claude-pr=${claude_pr}"
                       echo "fork=${fork}"
                   } >> "${GITHUB_OUTPUT}"
@@ -121,7 +98,8 @@ jobs:
         name: Work on the issue or PR
         needs: resolve
         if: needs.resolve.outputs.fork != 'true'
-        # One run per issue at a time (with the PR that Claude opened for it); a newer request waits.
+        # One writer per issue or PR at a time (with the PR that Claude opened for the issue); a newer request waits.
+        # Cursor Fix and Dependency Review use the same group, so they never write to the same branch together.
         concurrency:
             group: claude-${{ needs.resolve.outputs.lock }}
             cancel-in-progress: false
@@ -143,6 +121,42 @@ jobs:
             npm_config_ignore_scripts: 'true'
 
         steps:
+            # In the lock: a run that waited behind another run on the same issue sees the PR that run opened.
+            # Before the lock, two quick requests on a new issue both found no PR,
+            # and the second one made another `feature/issue-<number>-...` branch and PR.
+            - name: Find the open PR of the issue
+              id: issue-pr
+              if: ${{ !(github.event.issue.pull_request || github.event.pull_request) }}
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.issue.number }}
+              run: |
+                  set -euo pipefail
+                  # On an issue, the action checks out `main` and starts a new branch:
+                  # it cannot work on the branch of a PR that Claude already opened for the issue.
+                  # Then Claude does not commit, and asks for the request on the PR instead.
+                  pr="$(gh api --paginate "/repos/${REPO}/pulls?state=open&per_page=100" \
+                      | jq -rs --arg repo "${REPO}" --arg prefix "feature/issue-${NUMBER}-" '
+                          [.[][]
+                              | select(.user.login == "claude[bot]"
+                                  and .head.repo.full_name == $repo
+                                  and (.head.ref | startswith($prefix)))
+                              | .number]
+                          | max // empty')"
+                  if [ -n "${pr}" ]; then
+                      note="Issue #${NUMBER} already has an open PR, #${pr}, and this run is on the issue,"
+                      note="${note} so it cannot work on that PR branch. Do not commit or push."
+                      note="${note} Answer on the issue, and ask the maintainer to repeat the request"
+                      note="${note} as an @claude comment on PR #${pr}, where the workflow checks out its branch."
+                      # Single quotes: the note has no single quotes.
+                      claude_args="--disallowedTools mcp__github_file_ops__commit_files"
+                      claude_args="${claude_args} mcp__github_file_ops__delete_files"
+                      claude_args="${claude_args} --append-system-prompt '${note}'"
+                      echo "claude-args=${claude_args}" >> "${GITHUB_OUTPUT}"
+                  fi
+
             # On a Renovate PR, check out its head, so the installed dependencies match the PR's lockfile.
             # Other runs install from the default branch: the PR code of other authors never runs before the action.
             - name: Checkout repository
@@ -217,11 +231,11 @@ jobs:
                   use_commit_signing: true
                   # No merge or rebase: those commits cannot go through the signed-commit tool.
                   # No local commit or push either: they are unsigned, and `main` requires signed commits.
-                  # On an issue with an open Claude PR, `resolve` also takes away the commit tools.
+                  # On an issue with an open Claude PR, the first step also takes away the commit tools.
                   # An install failure takes away the commit tools and says what to report (empty otherwise).
                   claude_args: |
                       --model claude-opus-5-5
-                      ${{ needs.resolve.outputs.claude-args }}
+                      ${{ steps.issue-pr.outputs.claude-args }}
                       ${{ steps.install.outputs.claude-args }}
                       --allowedTools
                       "Bash(npm install)"
