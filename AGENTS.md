@@ -206,8 +206,11 @@ Release steps:
       It also checks that the release issue still has the title of the same version,
       and that the last change of its `claude` label is the addition by the sender of the run.
       After a removal, the label of another user is a new approval, which its own run checks.
-      It finds the Publish PR by the owner-qualified branch on all the result pages, into `main` or a backport branch.
+      It checks the write access of the sender again, because the access can change while the run waits.
+      It finds the Publish PR by the owner-qualified branch on all the result pages.
+      A Publish PR goes into `main` or into the `vX.Y.x` branch of its version; a PR into another base stops the run.
       When more than one PR is open from the branch, the label run stops: use `@claude` on the intended PR.
+      When this check stops the run, the job does not post the retry comment.
       Only a 404 means that the tag or the branch does not exist: any other error stops the run.
       Thus, a run that waited in the queue continues the branch or the PR that the run ahead of it made.
     - To continue on the same branch, remove the `claude` label from the issue and add it again,

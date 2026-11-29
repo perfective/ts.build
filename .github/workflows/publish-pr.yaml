@@ -173,6 +173,30 @@ jobs:
                   SENDER: ${{ github.event.sender.login }}
               run: |
                   set -euo pipefail
+                  # The sender can lose write access while the run waits, and still add labels with triage access.
+                  # Thus, the job checks the permission again under the lock, before checkout.
+                  if ! permission="$(gh api "/repos/${REPO}/collaborators/${SENDER}/permission" \
+                      --jq '.permission' 2> error.txt)"; then
+                      grep -q 'HTTP 404' error.txt || {
+                          cat error.txt
+                          echo "::error::Could not read the permission of ${SENDER}."
+                          exit 1
+                      }
+                      permission=none
+                  fi
+                  case "${permission}" in
+                      admin | maintain | write) ;;
+                      *)
+                          echo "::error::${SENDER} no longer has write access."
+                          exit 1
+                          ;;
+                  esac
+                  # A Publish PR goes into `main` or into the backport branch of its minor version.
+                  IFS=. read -r major minor _ <<<"${VERSION}"
+                  backport="v${major}.${minor}.x"
+                  supported() {
+                      [ "$1" = main ] || [ "$1" = "${backport}" ]
+                  }
                   # Only a confirmed 404 means that a ref does not exist.
                   # Any other failure stops the run: a missed tag or branch would start a second release.
                   ref_exists() {
@@ -186,8 +210,8 @@ jobs:
                       echo "::error::Could not read the $1 ref."
                       exit 1
                   }
-                  # The numbers of the open (`open`) or merged (`merged`) PRs from the Publish branch
-                  # in this repository, into any base, one on each line.
+                  # The open (`open`) or merged (`merged`) PRs from the Publish branch in this repository,
+                  # into any base, one `<number> <base>` on each line.
                   # The owner-qualified head filters on the server, and all the pages are read.
                   publish_prs() {
                       local state=closed
@@ -196,7 +220,7 @@ jobs:
                           "repos/${REPO}/pulls?state=${state}&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
                           | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" --arg state "$1" \
                               'add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch
-                                  and ($state == "open" or .merged_at != null)) | .number' \
+                                  and ($state == "open" or .merged_at != null)) | "\(.number) \(.base.ref)"' \
                           | sort -n
                   }
                   pr=
@@ -231,7 +255,7 @@ jobs:
                   else
                       # A follow-up writes only to the PR where the maintainer made the request.
                       # `prepare` checked that its head is the Publish branch in this repository.
-                      current="$(gh pr view "${NUMBER}" --json state,headRefName,isCrossRepository)"
+                      current="$(gh pr view "${NUMBER}" --json state,headRefName,isCrossRepository,baseRefName)"
                       if [ "$(jq -r '.state' <<<"${current}")" != "OPEN" ]; then
                           echo "::error::PR #${NUMBER} is not open."
                           exit 1
@@ -239,6 +263,11 @@ jobs:
                       if [ "$(jq -r --arg branch "${CLAUDE_BRANCH}" \
                           '.isCrossRepository == false and .headRefName == $branch' <<<"${current}")" != "true" ]; then
                           echo "::error::PR #${NUMBER} is not from the ${CLAUDE_BRANCH} branch in ${REPO}."
+                          exit 1
+                      fi
+                      base="$(jq -r '.baseRefName' <<<"${current}")"
+                      if ! supported "${base}"; then
+                          echo "::error::PR #${NUMBER} goes into ${base}, not into main or ${backport}."
                           exit 1
                       fi
                       pr="${NUMBER}"
@@ -249,7 +278,7 @@ jobs:
                   fi
                   # A merged Publish PR is done: the next step is the tag, not another commit.
                   # This holds after the branch is deleted, too, and for a PR into any base.
-                  merged="$(publish_prs merged | sed -n 1p)"
+                  merged="$(publish_prs merged | sed -n '1s/ .*//p')"
                   if [ -n "${merged}" ]; then
                       echo "::error::The Publish PR #${merged} from ${CLAUDE_BRANCH} is already merged."
                       exit 1
@@ -258,17 +287,25 @@ jobs:
                   if ref_exists "heads/${CLAUDE_BRANCH}"; then
                       resume=true
                       if [ "${EVENT}" = "issues" ]; then
-                          # The open Publish PR, into `main` or a backport branch
+                          # The open Publish PR, into `main` or the backport branch
                           # (empty when Claude stopped before opening it, or it was closed).
                           # With more than one, the label cannot select the PR, so the maintainer uses a follow-up.
                           open="$(publish_prs open)"
+                          while read -r number base; do
+                              if [ -n "${number}" ] && ! supported "${base}"; then
+                                  echo "::error::PR #${number} from ${CLAUDE_BRANCH} goes into ${base}."
+                                  echo "A Publish PR goes into main or ${backport}."
+                                  echo "Close it, or change its base."
+                                  exit 1
+                              fi
+                          done <<<"${open}"
                           if [ "$(grep -c . <<<"${open}")" -gt 1 ]; then
                               echo "::error::More than one PR is open from ${CLAUDE_BRANCH}:"
                               echo "${open}"
                               echo "Post the @claude request on the intended Publish PR."
                               exit 1
                           fi
-                          pr="${open}"
+                          pr="${open%% *}"
                       fi
                   elif [ "${EVENT}" != "issues" ]; then
                       echo "::error::The ${CLAUDE_BRANCH} branch does not exist."
@@ -277,6 +314,7 @@ jobs:
                   {
                       echo "pr=${pr}"
                       echo "resume=${resume}"
+                      echo "backport=${backport}"
                   } >> "${GITHUB_OUTPUT}"
 
             # All history and tags: the changelog covers the commits since the last tag.
@@ -565,8 +603,9 @@ jobs:
                       "Bash(gh pr merge:*)"
 
             # The action can succeed without opening a PR (for example, when Claude stops on a failure).
+            # When the `state` step stops the run, its error is the report, and a retry would stop again.
             - name: Check the Publish PR
-              if: ${{ !cancelled() }}
+              if: ${{ !cancelled() && steps.state.outcome == 'success' }}
               working-directory: ${{ runner.temp }}
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -579,19 +618,24 @@ jobs:
                   REPO: ${{ github.repository }}
                   # The PR that the `state` step selected (empty when it was not open yet).
                   SELECTED: ${{ steps.state.outputs.pr }}
+                  BACKPORT: ${{ steps.state.outputs.backport }}
               run: |
                   set -euo pipefail
                   # The selected PR, or else the only open PR from the Publish branch in this repository,
                   # by the same owner-qualified, paginated lookup as the `state` step.
+                  # Either PR must go into `main` or the backport branch.
                   if [ -n "${SELECTED}" ]; then
-                      pr="$(gh pr view "${SELECTED}" --json state,url \
-                          | jq -r 'select(.state == "OPEN") | .url')"
+                      pr="$(gh pr view "${SELECTED}" --json state,url,baseRefName \
+                          | jq -r --arg backport "${BACKPORT}" \
+                              'select(.state == "OPEN" and (.baseRefName == "main" or .baseRefName == $backport))
+                              | .url')"
                   else
                       pr="$(gh api --paginate \
                           "repos/${REPO}/pulls?state=open&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
-                          | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" \
-                              '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch)
-                                  | .html_url] | if length == 1 then .[0] else empty end')"
+                          | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" --arg backport "${BACKPORT}" \
+                              '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch)]
+                              | if length == 1 and (.[0].base.ref == "main" or .[0].base.ref == $backport)
+                                  then .[0].html_url else empty end')"
                   fi
                   if [ -n "${pr}" ]; then
                       echo "::notice::Publish PR: ${pr}"
