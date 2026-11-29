@@ -625,10 +625,16 @@ jobs:
                   # by the same owner-qualified, paginated lookup as the `state` step.
                   # Either PR must go into `main` or the backport branch.
                   if [ -n "${SELECTED}" ]; then
-                      pr="$(gh pr view "${SELECTED}" --json state,url,baseRefName \
-                          | jq -r --arg backport "${BACKPORT}" \
-                              'select(.state == "OPEN" and (.baseRefName == "main" or .baseRefName == $backport))
-                              | .url')"
+                      selected="$(gh pr view "${SELECTED}" --json state,url,baseRefName)"
+                      base="$(jq -r '.baseRefName' <<<"${selected}")"
+                      # An open PR that was retargeted while the job ran is not a missing PR:
+                      # the retry comment would not apply to it.
+                      if [ "$(jq -r '.state' <<<"${selected}")" = OPEN ] \
+                          && [ "${base}" != main ] && [ "${base}" != "${BACKPORT}" ]; then
+                          echo "::error::PR #${SELECTED} now goes into ${base}, not into main or ${BACKPORT}."
+                          exit 1
+                      fi
+                      pr="$(jq -r 'select(.state == "OPEN") | .url' <<<"${selected}")"
                   else
                       pr="$(gh api --paginate \
                           "repos/${REPO}/pulls?state=open&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
