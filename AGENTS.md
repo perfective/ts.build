@@ -390,6 +390,16 @@ Thus, the workflows install without lifecycle scripts and without stored git cre
   For the planned split, refer to [ROADMAP.adoc](ROADMAP.adoc).
 - Do not add a lifecycle script (for example, `prepare` or `postinstall`) that the build needs.
 
+The Claude and Publish PR workflows take `@claude` requests only from `issues` and `issue_comment` events.
+These events run the workflow file of the default branch.
+
+- Do not add `pull_request_review` or `pull_request_review_comment` triggers.
+  Those events run the workflow file of the PR's merge ref,
+  and a checkout without a `ref` checks out that merge, so `npm ci` would install PR code before the action.
+- The Claude job checks out the default branch by name (`github.event.repository.default_branch`).
+  On a Renovate PR, it checks out the PR head, so the install matches the PR's lockfile.
+  The Dependency Dashboard is a Renovate issue, not a PR, so a request there gets the default branch.
+
 Do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in the Claude jobs:
 `0` turns the scrub off, and `1` turns on a stricter sandbox that these jobs are not set up for.
 
@@ -433,8 +443,10 @@ It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `2
 ### Claude issue work
 
 The [Claude](.github/workflows/claude.yaml) workflow does maintainer `@claude` requests
-in issue bodies, comments, and PR reviews.
+in issue bodies, issue comments, and PR comments.
 A maintainer can also add the `claude` label to an ordinary issue.
+A PR review or a review comment on a line does not start Claude:
+post the request as a comment in the PR conversation.
 
 The general Claude workflow skips issues with the `release` label,
 issues with a title that starts with `Release @perfective/build v`, and Publish PRs.

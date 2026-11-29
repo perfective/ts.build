@@ -33,8 +33,9 @@ without introducing circular dependencies (`@perfective/eslint-config` depends o
 * Add integration tests to verify that consumers (`ts.common`, `eslint-config`) still build
 (Perfective packages target 100% coverage; this repo has no tests yet).
 * If the Workflow Change check ever flags a change that nobody expected,
-move the jobs that use secrets to triggers that run from `main`
-(`workflow_run` for Dependency Review, and comment-only triggers for `claude.yaml`).
+move Dependency Review to a trigger that runs from `main` (`workflow_run`).
+The Claude and Publish PR workflows already take requests only from `issues` and `issue_comment` events,
+which run from `main`.
 The job that `workflow_run` starts must not check out or run the PR head,
 because it has the secret and runs from `main` with the base repository's token.
 * Keep the code of the dev dependencies out of the jobs that have `id-token: write`
