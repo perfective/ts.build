@@ -403,20 +403,28 @@ Cursor gives nothing that links its answer to one request or one head:
 
 * The acknowledgement is a new issue comment, about 6 seconds after the request.
   Issue comments have no reply field, and the comment does not quote the request.
-  Cursor edits the same comment later (after about 4 to 5 minutes) into its result.
-  On #101, comment 7254407331 came 6 seconds after request 7254406173,
-  and its final text links to the summary, comment 7254455980, which came 4.5 minutes later.
+  Cursor edits the same comment later into its result, from 2 to 6 minutes after the request.
+  Cursor also posts a separate summary comment.
 * Cursor adds no reaction to the request comment (#88, #100, and #101).
-* The head SHA is in Cursor's text only when the model writes it,
-  and only after the edit, not in the acknowledgement:
-** #100 and #101: the full SHA ("No findings on head `<SHA>`").
-** #88, head `637c180`: only the short SHA.
-** #88, head `150882e`: no SHA in any of the Cursor comments.
+* The acknowledgement has no head SHA.
+  A later comment has the SHA only when the model writes it.
+  Times are from the request comment:
+** #88, head `150882e` (request 7252715455): no SHA in the comments or in the review.
+** #88, head `637c180` (request 7252782690): only the short SHA,
+   in the edit of comment 7252783663 after 2 minutes 22 seconds.
+** #100, head `4f05a87` (request 7254219581): the full SHA in summary 7254268374 after 4 minutes 20 seconds,
+   and in the edit of comment 7254220735 after 5 minutes 16 seconds.
+** #101, head `f732d37` (request 7254406173): the full SHA only in the edit of comment 7254407331
+   after 5 minutes 29 seconds.
+   Summary 7254455980, after 4 minutes 30 seconds, has no SHA.
 * A review on the commit (`commit_id`) exists only when the review has findings:
-  #88 got a review on `150882e` 4.5 minutes after the request.
-  On #100 and #101, "The review API rejected this agent's token", and Cursor posted no review.
+  #88 got review 6101983687 on `150882e` after 4 minutes 45 seconds.
+  Cursor posted no review on #100, on #101, or on #88 head `637c180`.
+  On #101, its comment says that the review API rejected its token.
 
-Thus, a match on the SHA or on a review would turn a working review red, and it would not come within 5 minutes.
+Thus, a match on the full SHA would fail for #88 (both heads) and for #101 within 5 minutes,
+and a match on a review would fail for #100, #101, and #88 head `637c180`.
+Each of these matches would turn a working review red.
 The check stays a test that Cursor answers requests from the maintainer's account,
 not a proof that Cursor accepted the request for this head.
 The risk is low: Cursor answers within seconds, so the late answer must come after the next push,
