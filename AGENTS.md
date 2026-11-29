@@ -523,6 +523,8 @@ It does not push to other PRs.
   It reports the remaining findings as **NEEDS HUMAN** and adds `help wanted`.
 - Each round adds a `cursor-fix-round` marker comment, and a report adds a `cursor-fix-report` marker.
   The markers count the rounds, and they stop a second run for the same head.
+  The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
+  a second Cursor summary on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
   A step before Claude saves the open findings of the reviewed commit to a file.
   Claude writes its replies to `cursor-replies.json` in the checkout.

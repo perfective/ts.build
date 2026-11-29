@@ -183,18 +183,33 @@ jobs:
                   persist-credentials: false
 
             # Another run can push while this job waits in the `claude-<number>` queue.
+            # Another route run for the same head (for example, after a second Cursor summary) can queue a fix job
+            # before this round posts its marker.
+            # The marker check of `route` runs before the lock, so check the markers again here.
             - name: Confirm the reviewed commit is still the branch tip
               id: head
               env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  PR: ${{ needs.route.outputs.pr }}
                   SHA: ${{ needs.route.outputs.sha }}
               run: |
                   set -euo pipefail
-                  if [ "$(git rev-parse HEAD)" = "${SHA}" ]; then
-                      echo "current=true" >> "${GITHUB_OUTPUT}"
-                  else
+                  current=true
+                  if [ "$(git rev-parse HEAD)" != "${SHA}" ]; then
                       echo "The branch moved past the reviewed commit. A new review follows."
-                      echo "current=false" >> "${GITHUB_OUTPUT}"
+                      current=false
+                  else
+                      comments="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
+                          | jq -s 'add // []')"
+                      if jq -e --arg sha "${SHA}" \
+                          'any(.[]; .body | test("<!-- cursor-fix-(round: [0-9]+|report:) " + $sha + " -->"))' \
+                          <<< "${comments}" > /dev/null; then
+                          echo "A fix round or a report for ${SHA} already ran."
+                          current=false
+                      fi
                   fi
+                  echo "current=${current}" >> "${GITHUB_OUTPUT}"
 
             - name: Setup Node.js
               if: steps.head.outputs.current == 'true'
@@ -669,6 +684,14 @@ jobs:
                   current="$(gh pr view "${PR}" --json headRefOid --jq '.headRefOid')"
                   if [ "${current}" != "${SHA}" ]; then
                       echo "The branch moved past the reviewed commit to ${current}. A new review follows."
+                      exit 0
+                  fi
+                  # Another route run for the same head can queue a second report before this one posts its marker.
+                  comments="$(gh api --paginate "/repos/${GH_REPO}/issues/${PR}/comments?per_page=100" \
+                      | jq -s 'add // []')"
+                  if jq -e --arg sha "${SHA}" 'any(.[]; .body | contains("<!-- cursor-fix-report: " + $sha + " -->"))' \
+                      <<< "${comments}" > /dev/null; then
+                      echo "A report for ${SHA} already ran."
                       exit 0
                   fi
                   gh pr comment "${PR}" --body "$(printf '%s\n%s\n\n%s\n\n%s\n' \
