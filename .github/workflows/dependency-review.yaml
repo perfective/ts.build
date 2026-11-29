@@ -53,12 +53,29 @@ jobs:
                                   and any(.pull_requests[]?; .number == $pr))
                               | .id]
                           | .[]')"
+                  # A run can finish between the list and the cancel: GitHub then refuses the cancel with a 409.
+                  # Any refused or failed cancel is checked: the job goes on only when that run is complete.
+                  # An older review that stays active could push a follow-up for the old dependency state.
                   for id in ${runs}; do
-                      # A run can finish between the list and the cancel: GitHub then refuses the cancel with a 409.
-                      if gh api --method POST "/repos/${REPO}/actions/runs/${id}/cancel" > /dev/null; then
-                          echo "Canceled the older review run ${id}."
-                      else
-                          echo "::notice::Could not cancel run ${id}; it probably finished."
+                      canceled=false
+                      for attempt in 1 2 3; do
+                          if gh api --method POST "/repos/${REPO}/actions/runs/${id}/cancel" > /dev/null; then
+                              echo "Canceled the older review run ${id}."
+                              canceled=true
+                              break
+                          fi
+                          status="$(gh api "/repos/${REPO}/actions/runs/${id}" --jq '.status' || echo unknown)"
+                          if [ "${status}" = completed ]; then
+                              echo "The older review run ${id} is complete."
+                              canceled=true
+                              break
+                          fi
+                          echo "Could not cancel run ${id} (status ${status}, attempt ${attempt})."
+                          sleep 10
+                      done
+                      if [ "${canceled}" != true ]; then
+                          echo "::error::The older review run ${id} is still active, and it could not be canceled."
+                          exit 1
                       fi
                   done
 

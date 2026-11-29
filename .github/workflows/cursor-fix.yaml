@@ -90,6 +90,9 @@ jobs:
                   fi
 
                   # On a Renovate PR, Dependency Review can still push to the branch. Wait for it to finish.
+                  # The review waits for the `claude-<number>` lock, and a Claude job can hold it for a long time.
+                  # When the review is still active after the wait, the fix job queues behind it in the same lock,
+                  # and checks after it gets the lock that the reviewed commit is still the branch tip.
                   if [ "${kind}" = "dependency" ]; then
                       for _ in $(seq 1 60); do
                           runs="/repos/${REPO}/actions/workflows/dependency-review.yaml/runs?head_sha=${sha}"
@@ -98,7 +101,9 @@ jobs:
                           [ "${active}" -eq 0 ] && break
                           sleep 30
                       done
-                      [ "${active}" -eq 0 ] || none "Dependency Review is still running on ${sha}."
+                      if [ "${active}" -ne 0 ]; then
+                          echo "Dependency Review is still active on ${sha}. The fix job waits for it in the lock."
+                      fi
                       current="$(gh api "/repos/${REPO}/pulls/${PR}" --jq '.head.sha')"
                       [ "${current}" = "${sha}" ] || none "Dependency Review pushed ${current}. A new review follows."
                   fi
