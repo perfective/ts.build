@@ -112,10 +112,8 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
 === Flow
 
 . A push to a PR, or a new or reopened PR, starts the `pull_request_target` event.
-. The job runs only when all of these conditions are true:
+. The job runs only when both of these conditions are true:
 ** The PR comes from a branch in the repository (not a fork).
-** The PR goes into `main`.
-   On a PR into a `vX.Y.x` branch, `pull_request_target` runs on that branch, and the environment refuses it.
 ** The sender of the event is not `cursor[bot]`.
 . The job looks for an earlier comment with the hidden marker `<!-- cursor-review: <head SHA> -->`
   from the owner of `CURSOR_REVIEW_TOKEN`.
@@ -363,8 +361,7 @@ To test the read access, run `GH_TOKEN=<token> gh api repos/<owner>/<repo>/issue
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
 
 |No "Request the Cursor review" check
-|The PR is from a fork, the PR goes into a branch other than `main`, `cursor[bot]` pushed the head,
-or the workflow is not on `main` yet.
+|The PR is from a fork, `cursor[bot]` pushed the head, or the workflow is not on `main` yet.
 
 |"Flag workflow changes" fails
 |This is expected on a PR that changes a workflow. Examine the change.

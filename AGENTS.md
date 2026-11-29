@@ -484,8 +484,6 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   The job never checks out or runs PR code.
 - The job fails when the token is missing or when Cursor does not acknowledge the request within 5 minutes.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
-- PRs into a branch other than `main` are skipped.
-  On a PR into `vX.Y.x`, `pull_request_target` runs on that branch, and the `cursor-review` environment refuses it.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.
   The next push by another author gets a review.
