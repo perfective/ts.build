@@ -37,6 +37,13 @@ move the jobs that use secrets to triggers that run from `main`
 (`workflow_run` for Dependency Review, and comment-only triggers for `claude.yaml`).
 The job that `workflow_run` starts must not check out or run the PR head,
 because it has the secret and runs from `main` with the base repository's token.
+* Keep the code of the dev dependencies out of the jobs that have `id-token: write`
+(Claude, Dependency Review, Cursor Fix, and Publish PR).
+`isolated_npm` hides the OIDC request variables from the workflow npm commands,
+but `npm run lint`, `lint:build`, and `dist`, which Claude runs, still have them.
+The Claude action needs `id-token: write` for its App token, so the fix is a larger design:
+install and build in a job without `id-token` and pass `node_modules`, the lockfile, and the outputs as an artifact,
+or run the npm commands as another user.
 
 
 == Major changes

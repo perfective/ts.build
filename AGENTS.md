@@ -378,6 +378,16 @@ Thus, the workflows install without lifecycle scripts and without stored git cre
   so the npm commands that Claude runs do not run scripts either.
 - Each checkout sets `persist-credentials: false`, so the job token is not in `.git/config` during the install.
   The Claude action sets its own git credentials when it starts, after the install.
+- In those four jobs, each npm command of a workflow step (`npm ci`, `npm install`, and `npm version`)
+  runs through the `isolated_npm` shell function.
+  The function runs npm with `env -i` and only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`.
+  The jobs have `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
+  and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the Claude GitHub App token.
+  The install steps do not set `GITHUB_TOKEN` or `GH_TOKEN`, and `env -i` drops them if a later change does.
+  The Claude action starts after the install and requests its App token in its own process.
+- The install still runs in the job that has `id-token: write`,
+  and the npm commands that Claude runs (for example, `npm run lint`) still have these variables.
+  For the planned split, refer to [ROADMAP.adoc](ROADMAP.adoc).
 - Do not add a lifecycle script (for example, `prepare` or `postinstall`) that the build needs.
 
 Do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in the Claude jobs:
