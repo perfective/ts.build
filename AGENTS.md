@@ -487,6 +487,17 @@ To run the review manually, add the `claude-review` label.
   The new action code would run with a write token, `id-token: write`, and `CLAUDE_CODE_OAUTH_TOKEN`.
   The job matches the branch name, because Renovate adds labels after it opens the PR.
 
+- Inside the `claude-<number>` lock, the job compares the PR head with the head SHA of the event.
+    - If the branch has a newer head, the job skips the review without a report.
+      A newer Renovate push starts its own review.
+      Another push, for example a Claude follow-up, starts no review: add the `claude-review` label to review it.
+    - Otherwise, the job checks out the head SHA of the event, not the branch name,
+      so the review runs on the commit that started the run.
+    - When the job cannot read the PR head, it fails.
+    - The Claude action fails if the PR head is no longer the head SHA of the event.
+      Then it checks out the PR branch at that SHA for its signed commits.
+      A Renovate push after the check also starts a new run, and its `supersede` job cancels this one.
+
 - Claude pushes each signed follow-up commit with the Claude GitHub App token.
   This token makes CI run.
 - Claude posts the verdict, the configuration changes, and the **NEEDS HUMAN** items.

@@ -109,16 +109,44 @@ jobs:
             npm_config_ignore_scripts: 'true'
 
         steps:
-            - name: Checkout the PR branch
+            # Renovate can push while this job waits in the `claude-<number>` queue.
+            # Review only the head of the event: a newer Renovate push starts its own review.
+            # Another push (for example, a Claude follow-up) starts no review; add `claude-review` to review it.
+            # Any API error fails the job, so the review never runs on a head that this step did not check.
+            - name: Confirm the event head is still the branch tip
+              id: head
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.pull_request.number }}
+                  SHA: ${{ github.event.pull_request.head.sha }}
+              run: |
+                  set -euo pipefail
+                  tip="$(gh api "/repos/${REPO}/pulls/${NUMBER}" --jq '.head.sha')"
+                  if [ "${tip}" = "${SHA}" ]; then
+                      echo "current=true" >> "${GITHUB_OUTPUT}"
+                  else
+                      echo "::notice::The branch moved from ${SHA} to ${tip}, so this run does not review it."
+                      echo "current=false" >> "${GITHUB_OUTPUT}"
+                  fi
+
+            # The commit of the event, not the branch name: the checkout cannot pick up a later push.
+            # The Claude action fails if the PR head is no longer this commit,
+            # and then checks out the PR branch at this commit (`git checkout -B`) for its signed commits.
+            # A newer Renovate push also starts a run whose `supersede` job cancels this one.
+            - name: Checkout the PR head
+              if: steps.head.outputs.current == 'true'
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: ${{ github.event.pull_request.head.ref }}
+                  ref: ${{ github.event.pull_request.head.sha }}
                   fetch-depth: 0
                   # Keep the job token out of `.git/config`, so install scripts cannot read it there.
                   # The Claude action sets its own git credentials when it starts, after the install.
                   persist-credentials: false
 
             - name: Setup Node.js
+              if: steps.head.outputs.current == 'true'
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version: '26.13.1'
@@ -129,6 +157,7 @@ jobs:
             # so Claude reports the error instead of the job stopping before Claude starts.
             - name: Install dependencies
               id: install
+              if: steps.head.outputs.current == 'true'
               run: |
                   # Run npm with an allowlist of variables, not the environment of the step.
                   # The job has `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
@@ -163,6 +192,7 @@ jobs:
 
             - name: Review with the update-dependency skill
               id: claude
+              if: steps.head.outputs.current == 'true'
               uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -180,7 +210,8 @@ jobs:
                       ("${{ github.event.pull_request.title }}")
                       with the `update-dependency` skill (`.agents/skills/update-dependency/SKILL.md`),
                       following its "Running in CI" section.
-                      The PR branch `${{ github.event.pull_request.head.ref }}` is checked out.
+                      The PR branch `${{ github.event.pull_request.head.ref }}` is checked out
+                      at the head of this run, `${{ github.event.pull_request.head.sha }}`.
                       ${{ steps.install.outputs.note }}
                       If the dependencies are installed and `package-lock.json` has uncommitted changes,
                       `npm ci` failed on an out-of-sync lockfile and `npm install` fixed it:
@@ -240,10 +271,13 @@ jobs:
             # of a PR's test merge differ from the default branch (the Claude GitHub App refuses to run then).
             # Claude sets `conclusion` only when it ran: fail the job, so a skipped review is not a green check.
             # `!cancelled()`: an earlier failed step also skips Claude, and it needs the same report.
+            # A newer head (`current` is `false`) is not a failure: the run of that head reviews it.
             # `steps.claude.conclusion` is the step result: a failed Claude step (for example, a failed token setup
             # or CLI install) is a red job, not a "did not run" report with `help wanted`.
             - name: Fail when Claude did not run
-              if: ${{ !cancelled() && steps.claude.conclusion != 'failure' && steps.claude.outputs.conclusion == '' }}
+              if: >-
+                  ${{ !cancelled() && steps.head.outputs.current != 'false'
+                  && steps.claude.conclusion != 'failure' && steps.claude.outputs.conclusion == '' }}
               working-directory: ${{ runner.temp }}
               env:
                   GH_TOKEN: ${{ github.token }}
