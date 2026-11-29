@@ -21,7 +21,9 @@ Do not make up a rule audit, a metadata snapshot, or a migration guide.
     - `typescript` has `~` as a peer dependency and as a devDependency.
     - `prettier` has `^` as a peer dependency and `~` as a devDependency.
     - Do not make these operators the same.
-- If only the lockfile changes, and a pin stays on an older minor or patch version, the update has a defect.
+- If the update of a package changes only the lockfile, and a pin stays on an older minor or patch version,
+  the update has a defect.
+  A lock file maintenance PR changes only the lockfile, and it keeps the version of each direct dependency.
 - Do not add a dependency, remove a dependency, or change the `package.json` scripts,
   unless the maintainer asks.
   These changes are **NEEDS HUMAN**.
@@ -87,6 +89,7 @@ For these updates, keep the label, and write in the report that you kept it.
 
 Select the verb in the title from the SemVer level of the version change: `Patch`, `Update`, or `Upgrade`.
 Do not use backticks in the title, for example `Update @babel/core to v7.29.6`.
+A lock file maintenance PR has the title `Refresh the lockfile` and no body.
 
 Add a body only for a configuration change or a behavior change that consumers can see.
 Write one list item for each change.
@@ -104,6 +107,7 @@ Write one bullet for each dependency, with backticks around the package and the 
 ```
 
 Write a behavior change that consumers can see as a nested bullet.
+A lock file maintenance PR (`Refresh the lockfile`) gets no bullet: the lockfile is not in the published package.
 Put two blank lines between versions.
 Do not include changes to CI, workflows, Renovate, `AGENTS.md`, or `ROADMAP.adoc`.
 

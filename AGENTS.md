@@ -157,6 +157,7 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
     - Patch update: `Patch <package> to v<X.Y.Z>`.
     - Minor update: `Update`.
     - Major update: `Upgrade`.
+    - Lock file maintenance (only `package-lock.json` changes): `Refresh the lockfile`.
 - Keep the `(#N)` suffix that GitHub adds to squash commits.
 - While this package is at `v0`:
     - Use a minor version change for breaking changes.
@@ -170,7 +171,9 @@ When the maintainer asks for a local release commit, use [prepare-release](.agen
 The `Publish vX.Y.Z` commit can change only these files:
 
 - The version in `package.json`.
-- `package-lock.json`, through `npm update`.
+- The version in `package-lock.json`.
+  `npm version --no-git-tag-version` sets it in both files.
+  The release does not update dependencies, so the Publish commit ships the lockfile that was reviewed on `main`.
 - `CHANGELOG.adoc`.
 - `README.adoc` and `README.md`.
 - `ROADMAP.adoc`.
@@ -188,11 +191,9 @@ Release steps:
 1.  The maintainer opens a `Release @perfective/build vX.Y.Z` issue.
     When the issue is ready, the maintainer adds the `claude` label.
 2.  The [Publish PR](.github/workflows/publish-pr.yaml) workflow updates the release files.
-    - It runs `npm update --before` with the date of 3 days ago,
-      so the lockfile gets no version that is newer than the Renovate release age.
-      Renovate merges security updates without that wait, so `--before` can lower a locked version.
-      Thus, the step fails when a version at a lockfile path goes down,
-      or when a dependency of a package resolves to a lower version than before (for example, after a dedupe).
+    - It sets the version with `npm version --no-git-tag-version`.
+      It does not run `npm update`: Renovate refreshes the transitive dependencies in reviewed PRs
+      (refer to [Dependency maintenance](#dependency-maintenance)).
     - It opens a PR from the `publish-vX.Y.Z` branch.
       The PR has a signed Publish commit.
       When the release issue is open, the PR body has `Closes #N`.
@@ -268,6 +269,10 @@ It can open separate PRs for major and minor updates to the same dependency.
 Maintainers merge the PRs and do the config migrations.
 The `bump` strategy updates the `package.json` range and the lockfile together.
 The Dependency Dashboard is the backlog.
+Each week, Renovate also opens a lock file maintenance PR (`lockFileMaintenance`),
+titled `Refresh the lockfile`, on the `renovate/lock-file-maintenance` branch.
+This PR regenerates `package-lock.json` and is the only path for transitive dependency updates.
+The release does not update the dependencies in the lockfile.
 [The Renovate spec](specs/renovate.adoc) describes the planned controller.
 
 - For one dependency or one Renovate PR, use [update-dependency](.agents/skills/update-dependency/SKILL.md).
@@ -367,7 +372,7 @@ for example `npm install`.
 `GH_TOKEN` and `GITHUB_TOKEN` stay in those commands, so an install script could read the GitHub App token.
 Thus, the workflows install without lifecycle scripts and without stored git credentials:
 
-- Each `npm ci`, `npm install`, and `npm update` in a workflow has `--ignore-scripts`.
+- Each `npm ci` and `npm install` in a workflow has `--ignore-scripts`.
   Only the optional macOS `fsevents` package has an install script.
 - The Claude, Dependency Review, Cursor Fix, and Publish PR jobs also set `npm_config_ignore_scripts: 'true'`,
   so the npm commands that Claude runs do not run scripts either.

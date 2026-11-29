@@ -14,6 +14,9 @@ The input is one of these:
 - A package name, for example `gulp-typescript`, with an optional target version.
 - A Renovate PR number.
 
+For a lock file maintenance PR (the `renovate/lock-file-maintenance` branch, titled `Refresh the lockfile`),
+follow [Lock file maintenance](#lock-file-maintenance) instead of steps 1 to 5.
+
 Obey the branch, commit, and verification rules in `AGENTS.md`.
 Use `references/decisions.md` to decide the configuration changes.
 
@@ -195,6 +198,38 @@ At the end, write a short report with these items:
   For each item, write exactly what to verify or what to decide.
 - The commit hash and the verification results.
 - For a Renovate PR, the squash title, and the squash body if there is one.
+
+## Lock file maintenance
+
+Each week, Renovate regenerates `package-lock.json` in one PR.
+This PR is the only path for transitive dependency updates: the Publish commit does not update the lockfile.
+Renovate deletes the lockfile and makes it again, so a version can go up or down.
+
+1.  Make sure that the PR changes only `package-lock.json`.
+    A change to `package.json` is a defect: report it as **NEEDS HUMAN**.
+2.  List the changes with `gh pr diff <number>` or `git diff origin/main -- package-lock.json`.
+    For each `node_modules/...` path, record the old and the new version,
+    and the paths that the PR adds or removes.
+3.  Examine each change:
+    - A direct dependency (a package in `package.json`) must keep its version.
+      Renovate updates it in its own PR, and that PR gets a review of the release notes.
+      If its version changes, report **NEEDS HUMAN**, and name the update that must be merged first.
+    - A lower version is **NEEDS HUMAN**: it can remove a security fix that is on `main`.
+      Also check a package that moved to another path:
+      compare the version that each package loads before and after the change
+      (Node.js loads a dependency from the nearest `node_modules` directory up the tree).
+    - A package that the lockfile did not have before, or a new `hasInstallScript: true`, is **NEEDS HUMAN**.
+      Give the package, its version, and the package that requires it.
+    - A version that was published less than 3 days ago is **NEEDS HUMAN**.
+      Check the new versions with `npm view <package> time --json`.
+    - For a major version change of a transitive package, read its release notes as in step 3.
+      For other transitive changes, the notes are not required.
+4.  Verify as in step 6.
+5.  Suggest the squash title `Refresh the lockfile`, without a body.
+    The lockfile is not in the published package, so the changelog gets no bullet for this PR.
+
+In CI, the sequence check in step 1 and the release notes in step 3 do not apply to this PR.
+The other rules in [Running in CI](#running-in-ci) apply.
 
 ## Running in CI
 
