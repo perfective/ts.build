@@ -8,6 +8,10 @@ on:
         branches:
             - '**'
 
+# The build only reads the repository. Do not depend on the default permissions of the repository.
+permissions:
+    contents: read
+
 jobs:
     build:
         name: Build

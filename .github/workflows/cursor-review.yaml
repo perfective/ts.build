@@ -20,8 +20,11 @@ jobs:
         # PRs from branches in this repository only: a fork PR must not spend the maintainer's Cursor usage.
         # Skip a head that Cursor pushed. If a review pushed a commit, a review of that commit
         # could push again, and the requests would not stop. The next push by anyone else gets a review.
+        # PRs into `main` only: on a PR into a `vX.Y.x` branch, `pull_request_target` runs on that branch,
+        # and the `cursor-review` environment refuses it.
         if: >-
             github.event.pull_request.head.repo.full_name == github.repository
+            && github.event.pull_request.base.ref == 'main'
             && github.event.sender.login != 'cursor[bot]'
         # One request per PR at a time. A newer head cancels the waiting request for an older one.
         concurrency:
@@ -54,10 +57,18 @@ jobs:
                       echo "::error::The cursor-review environment has no CURSOR_REVIEW_TOKEN secret."
                       exit 1
                   fi
+                  # Only a marker in a comment from the token owner counts.
+                  # Otherwise, any user could post the marker for a head first, and that head would get no review.
+                  owner="$(GH_TOKEN="${PAT}" gh api /user --jq '.login')"
+                  if [ -z "${owner}" ]; then
+                      echo "::error::Cannot read the owner of CURSOR_REVIEW_TOKEN."
+                      exit 1
+                  fi
                   marker="<!-- cursor-review: ${SHA} -->"
                   posted="$(gh api --paginate "/repos/${REPO}/issues/${NUMBER}/comments?per_page=100" \
-                      | jq -rs --arg marker "${marker}" \
-                          '[.[][] | select(.body | contains($marker))][0].created_at // ""')"
+                      | jq -rs --arg marker "${marker}" --arg owner "${owner}" \
+                          '[.[][] | select(.user.login == $owner and (.body | contains($marker)))][0].created_at
+                          // ""')"
                   if [ -n "${posted}" ]; then
                       echo "The review for ${SHA} was already requested at ${posted}."
                       echo "since=${posted}" >> "${GITHUB_OUTPUT}"

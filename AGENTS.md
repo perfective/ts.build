@@ -400,6 +400,7 @@ and the few writes that its task needs:
   Its `resolve` job skips a fork PR, because the action stops on a fork without a `conclusion` output.
 
 [Continuous Integration](.github/workflows/ci.yaml) runs on PRs and on pushes to `main` or `vX.Y.x`.
+It sets `permissions: contents: read`.
 It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `24.x`, and `26.x`.
 
 ### Claude issue work
@@ -470,6 +471,7 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
 - The job posts one `@cursoragent review` comment for each head SHA.
   The comment has the review-only instructions and a hidden `cursor-review` marker with the SHA.
   A re-run does not post a second comment for the same head.
+  Only a marker in a comment from the owner of the token counts.
 - Cursor ignores `@cursoragent` comments from `github-actions[bot]`.
   Thus, the job posts the comment with the maintainer's fine-grained token, `CURSOR_REVIEW_TOKEN`.
   The review uses the maintainer's included Cursor usage.
@@ -482,6 +484,8 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   The job never checks out or runs PR code.
 - The job fails when the token is missing or when Cursor does not acknowledge the request within 5 minutes.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
+- PRs into a branch other than `main` are skipped.
+  On a PR into `vX.Y.x`, `pull_request_target` runs on that branch, and the `cursor-review` environment refuses it.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.
   The next push by another author gets a review.
