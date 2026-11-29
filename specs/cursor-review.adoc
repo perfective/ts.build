@@ -106,7 +106,7 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
 |The rules that Cursor reviews against, and the Review focus convention.
 
 |`.github/workflows/workflow-change.yaml`
-|Labels and fails each PR that changes a workflow (refer to <<security>>).
+|Labels and fails each PR that changes a workflow or the agent configuration (refer to <<security>>).
 |===
 
 === Flow
@@ -213,7 +213,9 @@ Two controls limit this:
 * Few actors can push workflow changes.
   In `ts.build`, the GitHub Apps with `workflows: write` are `renovate`, `claude`, and `cursor`.
   The Codex connector also has `workflows: write`, and it stays only on `eslint-config` until its rollout.
-* Workflow Change (`workflow-change.yaml`) labels each PR that changes `.github/workflows/**` and fails.
+* Workflow Change (`workflow-change.yaml`) labels each PR that changes `.github/workflows/**`
+  or the agent configuration (`.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
+  and `renovate.json`) and fails.
   If nobody expected the change, rotate the secrets.
 
 A push ruleset that restricts `.github/workflows/**` would block these changes,
