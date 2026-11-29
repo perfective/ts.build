@@ -407,8 +407,11 @@ jobs:
                       Cursor reviews your commit on its own.
                   # No merge or rebase: those commits cannot go through the signed-commit tool.
                   # No local commit or push either: they are unsigned, and `main` requires signed commits.
+                  # `--permission-mode default`: only the allowed tools run, and the headless run denies the others.
+                  # With `allowed_bots`, the action sets no mode now; the flag keeps a later default out.
                   claude_args: |
                       --model claude-opus-5-5
+                      --permission-mode default
                       ${{ steps.install.outputs.claude-args }}
                       --allowedTools
                       "Read"
@@ -424,7 +427,8 @@ jobs:
                       "Bash(npm run lint)"
                       "Bash(npm run lint:build)"
                       "Bash(npm run dist)"
-                      "Bash(git status)"
+                      "Bash(git status:*)"
+                      "Bash(git branch --show-current)"
                       "Bash(git log:*)"
                       "Bash(git diff:*)"
                       "Bash(git show:*)"
@@ -441,6 +445,7 @@ jobs:
                       "WebFetch(domain:prettier.io)"
                       "WebFetch(domain:jestjs.io)"
                       --disallowedTools
+                      "Bash(gh pr review:*)"
                       "Bash(git merge:*)"
                       "Bash(git rebase:*)"
                       "Bash(git pull:*)"

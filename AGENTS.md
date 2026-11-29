@@ -396,6 +396,18 @@ Do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in the Claude jobs:
 The Claude tool rules (`--allowedTools`) give Claude read-only GitHub commands
 and the few writes that its task needs:
 
+- Each Claude job sets `--permission-mode default` in `claude_args`, so only the allowed tools run.
+  The run has no one to ask, so it denies a tool that no rule covers.
+  Without this flag, the action uses auto mode, where a safety review can pass such a tool.
+  With `allowed_bots`, tag mode uses `acceptEdits`, which also allows file commands in the checkout,
+  and agent mode sets no mode.
+  The last `--permission-mode` in the arguments wins, and the action puts `claude_args` last.
+- Thus, list each tool that the prompt and the skills need, also the read-only ones,
+  for example `git status --short` and `git branch --show-current`.
+  In tag mode (Claude and Dependency Review), the action adds `Read`, `Glob`, `Grep`, and its own MCP tools,
+  but no `Edit` or `Write` rule.
+  In agent mode (Cursor Fix and Publish PR), the job lists each tool, the commit tool included.
+- Each Claude job denies `gh pr review` in `--disallowedTools`: Claude does not approve or review PRs.
 - In a rule, `*` also matches spaces.
   Thus, `gh pr edit * --add-label *` also allows other flags, and `gh api repos/*/...*` allows any method and endpoint.
 - Do not allow `gh api`.
