@@ -2,12 +2,12 @@ name: Publish PR
 on:
     issues:
         types: [labeled]
+    # A request on a Publish PR comes only as a PR comment (`issue_comment`), which runs this file
+    # from the default branch.
+    # No `pull_request_review` or `pull_request_review_comment` trigger: those events run the workflow file
+    # of the PR's merge ref, so a Publish branch that changes this file would run its own version.
     issue_comment:
         types: [created]
-    pull_request_review_comment:
-        types: [created]
-    pull_request_review:
-        types: [submitted]
 
 # The `claude` label on a release issue approves the release: Claude opens the Publish PR.
 # A release issue can be filed ahead of time; the PR waits for the label.
@@ -39,16 +39,6 @@ jobs:
                 && startsWith(github.event.issue.title, 'Publish v')
                 && contains(github.event.comment.body, '@claude')
                 && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-            || (github.event_name == 'pull_request_review_comment'
-                && github.event.pull_request.head.repo.full_name == github.repository
-                && startsWith(github.event.pull_request.head.ref, 'publish-v')
-                && contains(github.event.comment.body, '@claude')
-                && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-            || (github.event_name == 'pull_request_review'
-                && github.event.pull_request.head.repo.full_name == github.repository
-                && startsWith(github.event.pull_request.head.ref, 'publish-v')
-                && contains(github.event.review.body, '@claude')
-                && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association))
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
@@ -70,12 +60,12 @@ jobs:
                   REPO: ${{ github.repository }}
                   EVENT: ${{ github.event_name }}
                   TITLE: ${{ github.event.issue.title }}
-                  NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+                  NUMBER: ${{ github.event.issue.number }}
                   SENDER: ${{ github.event.sender.login }}
               run: |
                   set -euo pipefail
                   # The `claude` label approves the release, and a user with triage access can add labels.
-                  # A comment or a review needs write access too: the `MEMBER` association includes
+                  # A comment needs write access too: the `MEMBER` association includes
                   # organization members with read access only, and the job queues behind the release lock.
                   # A 404 means that the sender is not a user of this repository.
                   if ! permission="$(gh api "/repos/${REPO}/collaborators/${SENDER}/permission" \
@@ -169,7 +159,7 @@ jobs:
                   GH_REPO: ${{ github.repository }}
                   REPO: ${{ github.repository }}
                   EVENT: ${{ github.event_name }}
-                  NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+                  NUMBER: ${{ github.event.issue.number }}
                   SENDER: ${{ github.event.sender.login }}
               run: |
                   set -euo pipefail
@@ -371,8 +361,8 @@ jobs:
               id: request
               env:
                   EVENT: ${{ github.event_name }}
-                  AUTHOR: ${{ github.event.comment.user.login || github.event.review.user.login }}
-                  BODY: ${{ github.event.comment.body || github.event.review.body }}
+                  AUTHOR: ${{ github.event.comment.user.login }}
+                  BODY: ${{ github.event.comment.body }}
                   BUMPED: ${{ steps.bump.outputs.bumped }}
                   RESUME: ${{ steps.state.outputs.resume }}
               run: |
@@ -560,7 +550,7 @@ jobs:
                   # The release issue when the label started the run; otherwise the PR the request came from.
                   NUMBER: >-
                       ${{ github.event_name == 'issues' && needs.prepare.outputs.issue
-                      || github.event.issue.number || github.event.pull_request.number }}
+                      || github.event.issue.number }}
                   RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
                   REPO: ${{ github.repository }}
                   # The PR that the `state` step selected (empty when it was not open yet).
