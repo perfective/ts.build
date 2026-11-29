@@ -503,8 +503,11 @@ jobs:
                       `publish.yaml` publishes the package to npm only,
                       and the maintainer creates the GitHub Release manually.
                   # The same allow-list for opening the Publish PR, re-adding the label, and an `@claude` request.
+                  # `--permission-mode default`: only the allowed tools run, and the headless run denies the others.
+                  # The action default is auto mode, where a safety review can pass a tool that no rule covers.
                   claude_args: |
                       --model claude-opus-5-5
+                      --permission-mode default
                       --allowedTools
                       "Read"
                       "Edit(./**)"
@@ -517,7 +520,8 @@ jobs:
                       "Bash(npm run dist)"
                       "Bash(npm ls:*)"
                       "Bash(npm view:*)"
-                      "Bash(git status)"
+                      "Bash(git status:*)"
+                      "Bash(git branch --show-current)"
                       "Bash(git log:*)"
                       "Bash(git diff:*)"
                       "Bash(git show:*)"
@@ -530,6 +534,7 @@ jobs:
                       "Bash(gh pr edit ${{ steps.state.outputs.pr }} --body-file publish-pr-body.md)"
                       "Bash(gh pr comment ${{ steps.state.outputs.pr }} --body-file publish-pr-comment.md)"
                       --disallowedTools
+                      "Bash(gh pr review:*)"
                       "mcp__github_file_ops__delete_files"
                       "Bash(npm install:*)"
                       "Bash(npm update:*)"
