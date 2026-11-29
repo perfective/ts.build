@@ -613,9 +613,17 @@ or the agent configuration:
 `.github/workflows/**`, `.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
 and `renovate.json`.
 A PR from a branch in this repository runs its own version of its workflows, with the repository secrets.
-The Claude jobs set `restrict_untrusted_prs: 'false'`, so the action does not restore the agent configuration
-from the base branch.
-Thus, a hook in `.claude/settings.json` on a PR branch runs in the next Claude run on that branch, with the App token.
+The agent configuration on a PR branch also changes what the agents do:
+
+- On a PR event, the Claude action restores `.claude/`, `.mcp.json`, `CLAUDE.md`, and `AGENTS.md`
+  from the base branch, for each value of `restrict_untrusted_prs`.
+  That input controls only the denied commands and the restore of `.npmrc`, `package.json`, and `node_modules`.
+  But `.claude/skills` is a link to `.agents/skills`, so Claude loads the skills of the PR branch.
+- A Publish PR run that starts from the release issue has no PR context, so the action restores nothing.
+  Thus, a hook in `.claude/settings.json` on the `publish-vX.Y.Z` branch runs in that run, with the App token.
+- Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
+- Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
+
 The maintainer must examine each of these changes.
 
 - The job labels the PR `workflow-change` and fails.

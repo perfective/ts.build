@@ -7,9 +7,14 @@ on:
         types: [opened, reopened, synchronize]
         # Matched against the PR's diff with its base: a later push whose diff no longer changes a watched file
         # does not start this job, so the label is the signal that remains.
-        # The agent configuration is watched too: with `restrict_untrusted_prs: 'false'`, the Claude action
-        # does not restore it from the base branch, so a hook in `.claude/settings.json` on a PR branch
-        # runs in the next Claude run on that branch, with the App token.
+        # The agent configuration is watched too.
+        # On a PR event, the Claude action restores `.claude/`, `.mcp.json`, `CLAUDE.md`, and `AGENTS.md`
+        # from the base branch, for each value of `restrict_untrusted_prs`.
+        # But `.claude/skills` links to `.agents/skills`, so Claude loads the skills of the PR branch.
+        # A Publish PR run from the release issue has no PR context, so the action restores nothing,
+        # and a hook in `.claude/settings.json` on the Publish branch runs with the App token.
+        # Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
+        # Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
         # Keep this list the same as `watched_path` in the step below.
         paths:
             - '.github/workflows/**'
@@ -25,8 +30,9 @@ permissions: {}
 
 jobs:
     # A PR that changes a workflow runs its own version of that workflow, with the repository secrets
-    # (`CLAUDE_CODE_OAUTH_TOKEN`). A PR that changes the agent configuration changes what the agents
-    # (Claude, Cursor, Renovate) do on its branch. This job does not block those runs: it makes the change visible,
+    # (`CLAUDE_CODE_OAUTH_TOKEN`). A PR that changes the agent configuration changes what Claude and Cursor
+    # do on its branch, and what Renovate does after the merge.
+    # This job does not block those runs: it makes the change visible,
     # so the maintainer reviews it and rotates the secrets when nobody expected the change.
     # Keep this check out of the required checks: it always fails on a watched change,
     # and a path-filtered required check stays pending on every other PR.
