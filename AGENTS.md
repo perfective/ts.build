@@ -608,10 +608,10 @@ When an agent writes an issue with work for more than one PR, it does these step
 
 ### Workflow Change
 
-[Workflow Change](.github/workflows/workflow-change.yaml) runs on PRs that change the workflows
-or the agent configuration:
+[Workflow Change](.github/workflows/workflow-change.yaml) runs on PRs that change the workflows,
+the agent configuration, or the code owners:
 `.github/workflows/**`, `.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
-and `renovate.json`.
+`renovate.json`, and `.github/CODEOWNERS`.
 A PR from a branch in this repository runs its own version of its workflows, with the repository secrets.
 The agent configuration on a PR branch also changes what the agents do:
 
@@ -625,6 +625,10 @@ The agent configuration on a PR branch also changes what the agents do:
   Thus, a hook in `.claude/settings.json` on the `publish-vX.Y.Z` branch runs in that run, with the App token.
 - Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
 - Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
+
+`.github/CODEOWNERS` sets who must approve a PR when branch protection requires a code-owner review.
+GitHub reads it from the base branch, so a change takes effect after the merge.
+The Claude App can change it, because the file is not under `.github/workflows/`.
 
 The maintainer must examine each of these changes.
 

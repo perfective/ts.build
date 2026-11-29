@@ -215,7 +215,7 @@ Two controls limit this:
   The Codex connector also has `workflows: write`, and it stays only on `eslint-config` until its rollout.
 * Workflow Change (`workflow-change.yaml`) labels each PR that changes `.github/workflows/**`
   or the agent configuration (`.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
-  and `renovate.json`) and fails.
+  and `renovate.json`) or `.github/CODEOWNERS`, and fails.
   If nobody expected the change, rotate the secrets.
 
 A push ruleset that restricts `.github/workflows/**` would block these changes,

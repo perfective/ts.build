@@ -15,6 +15,8 @@ on:
         # and a hook in `.claude/settings.json` on the Publish branch runs with the App token.
         # Cursor reads `.cursor/` and `AGENTS.md` from the PR head.
         # Renovate reads `renovate.json` from `main`, so a change takes effect after the merge.
+        # `.github/CODEOWNERS` sets who must approve a PR when branch protection requires a code-owner review.
+        # The Claude App can change it: the file is not under `.github/workflows/`.
         # Keep this list the same as `watched_path` in the step below.
         paths:
             - '.github/workflows/**'
@@ -25,6 +27,7 @@ on:
             - 'CLAUDE.md'
             - '.mcp.json'
             - 'renovate.json'
+            - '.github/CODEOWNERS'
 
 permissions: {}
 
@@ -66,7 +69,8 @@ jobs:
                   watched='def watched_path: . as $p
                           | ([".github/workflows/", ".claude/", ".agents/", ".cursor/"]
                               | any(. as $dir | $p | startswith($dir)))
-                          or (["AGENTS.md", "CLAUDE.md", ".mcp.json", "renovate.json"] | any(. == $p));
+                          or (["AGENTS.md", "CLAUDE.md", ".mcp.json", "renovate.json", ".github/CODEOWNERS"]
+                              | any(. == $p));
                       def watched: (.filename // "" | watched_path) or (.previous_filename // "" | watched_path);'
                   files="$(gh api --paginate "/repos/${REPO}/pulls/${NUMBER}/files?per_page=100" \
                       --jq "${watched}"' .[] | select(watched)
