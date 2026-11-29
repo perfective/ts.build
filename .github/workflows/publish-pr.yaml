@@ -653,6 +653,17 @@ jobs:
                       echo "::notice::Publish PR: ${pr}"
                       exit 0
                   fi
+                  # A Publish PR that was opened and merged in this run is final too:
+                  # a retry stops on the merged PR, so the job does not post the retry comment.
+                  merged="$(gh api --paginate \
+                      "repos/${REPO}/pulls?state=closed&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
+                      | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" \
+                          '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch
+                              and .merged_at != null) | .number] | sort | .[0] // empty')"
+                  if [ -n "${merged}" ]; then
+                      echo "::error::PR #${merged} was merged while the job ran. Check that it has every fix."
+                      exit 1
+                  fi
                   retry="To retry, remove and add the \`claude\` label on the release issue."
                   retry="${retry} The run continues on the \`${CLAUDE_BRANCH}\` branch if it exists."
                   gh issue comment "${NUMBER}" --body "$(printf '%s\n\n%s\n%s\n' \
