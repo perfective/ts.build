@@ -200,8 +200,11 @@ Release steps:
       It does not change the peer ranges.
       It marks the delivered roadmap items.
     - The `claude` label approves the release only when its sender has write access to the repository.
+      An `@claude` follow-up also needs write access, and it writes only to the PR where it was posted.
     - It stops if the tag exists or if the Publish PR is merged.
       The job checks the tag, the merged PR, and the branch after it gets the `publish-pr-<version>` lock.
+      It also checks that the release issue still has the `claude` label and the title of the same version.
+      Only a 404 means that the tag or the branch does not exist: any other error stops the run.
       Thus, a run that waited in the queue continues the branch or the PR that the run ahead of it made.
     - To continue on the same branch, remove the `claude` label from the issue and add it again,
       or post an `@claude` request on the PR.
