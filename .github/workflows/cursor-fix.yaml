@@ -149,7 +149,7 @@ jobs:
         name: Fix the Cursor findings
         needs: route
         if: needs.route.outputs.action == 'fix'
-        # The same group as the Claude workflow: one Claude writer for each branch at a time.
+        # The same group as the Claude workflow and Dependency Review: one Claude writer for each branch at a time.
         concurrency:
             group: claude-${{ needs.route.outputs.lock }}
             cancel-in-progress: false

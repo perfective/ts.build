@@ -4,8 +4,12 @@ on:
         types: [opened, reopened, synchronize, labeled]
 
 jobs:
-    review:
-        name: Review the dependency update
+    # A newer review replaces the older ones: the review job waits in the `claude-<number>` queue (`queue: max`),
+    # and GitHub does not allow `cancel-in-progress: true` with `queue: max`.
+    # Thus, this job, outside the lock, cancels the other unfinished Dependency Review runs of the PR first.
+    # Only Dependency Review runs: a Claude or Cursor Fix job on the branch finishes, and then the review starts.
+    supersede:
+        name: Cancel the older reviews
         # Renovate PRs only, and only when Renovate pushed (opened, rebased, or recreated the branch),
         # so the follow-up commits pushed by Claude do not start another review.
         # A maintainer can rerun the review with the `claude-review` label.
@@ -20,13 +24,59 @@ jobs:
                 && github.event.label.name == 'claude-review'
                 || github.event.action != 'labeled'
                 && github.event.sender.login == 'renovate[bot]')
-        # One review per PR at a time; a newer review run cancels the running one.
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            actions: write # Cancel the older runs of this workflow
+
+        steps:
+            - name: Cancel the older Dependency Review runs of this PR
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  BRANCH: ${{ github.event.pull_request.head.ref }}
+                  NUMBER: ${{ github.event.pull_request.number }}
+                  RUN_ID: ${{ github.run_id }}
+              run: |
+                  set -euo pipefail
+                  # Only older runs: of two runs that start together, the newer one stays.
+                  # A run that only skipped its jobs is complete already, so it is not in the list.
+                  # `-f` with `--method GET` puts the branch name in the query string with URL encoding.
+                  runs="$(gh api --paginate --method GET \
+                      "/repos/${REPO}/actions/workflows/dependency-review.yaml/runs" \
+                      -f event=pull_request -f branch="${BRANCH}" -F per_page=100 \
+                      | jq -rs --argjson run "${RUN_ID}" --argjson pr "${NUMBER}" '
+                          [.[].workflow_runs[]
+                              | select(.id < $run
+                                  and .status != "completed"
+                                  and any(.pull_requests[]?; .number == $pr))
+                              | .id]
+                          | .[]')"
+                  for id in ${runs}; do
+                      # A run can finish between the list and the cancel: GitHub then refuses the cancel with a 409.
+                      if gh api --method POST "/repos/${REPO}/actions/runs/${id}/cancel" > /dev/null; then
+                          echo "Canceled the older review run ${id}."
+                      else
+                          echo "::notice::Could not cancel run ${id}; it probably finished."
+                      fi
+                  done
+
+    review:
+        name: Review the dependency update
+        needs: supersede
+        # One Claude writer for each branch at a time: the same group as the Claude workflow and Cursor Fix.
+        # For a Renovate PR, their lock is the PR number.
+        # The review waits for a running Claude or Cursor Fix job, so the two never commit
+        # `package.json` or `package-lock.json` at the same time.
         # The concurrency is on the job, not on the workflow,
         # so a skipped run (for example, Renovate adding the `dependencies` label right after opening the PR)
-        # does not cancel the review.
+        # does not wait in the queue or take a place in it.
         concurrency:
-            group: dependency-review-${{ github.event.pull_request.number }}
-            cancel-in-progress: true
+            group: claude-${{ github.event.pull_request.number }}
+            cancel-in-progress: false
+            # Every job in a `claude-<number>` group needs it: a job with the default queue cancels the pending ones.
+            queue: max
         runs-on: ubuntu-latest
         timeout-minutes: 60
 
