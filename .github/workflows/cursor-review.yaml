@@ -54,10 +54,18 @@ jobs:
                       echo "::error::The cursor-review environment has no CURSOR_REVIEW_TOKEN secret."
                       exit 1
                   fi
+                  # Only a marker in a comment from the token owner counts.
+                  # Otherwise, any user could post the marker for a head first, and that head would get no review.
+                  owner="$(GH_TOKEN="${PAT}" gh api /user --jq '.login')"
+                  if [ -z "${owner}" ]; then
+                      echo "::error::Cannot read the owner of CURSOR_REVIEW_TOKEN."
+                      exit 1
+                  fi
                   marker="<!-- cursor-review: ${SHA} -->"
                   posted="$(gh api --paginate "/repos/${REPO}/issues/${NUMBER}/comments?per_page=100" \
-                      | jq -rs --arg marker "${marker}" \
-                          '[.[][] | select(.body | contains($marker))][0].created_at // ""')"
+                      | jq -rs --arg marker "${marker}" --arg owner "${owner}" \
+                          '[.[][] | select(.user.login == $owner and (.body | contains($marker)))][0].created_at
+                          // ""')"
                   if [ -n "${posted}" ]; then
                       echo "The review for ${SHA} was already requested at ${posted}."
                       echo "since=${posted}" >> "${GITHUB_OUTPUT}"

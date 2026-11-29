@@ -115,8 +115,10 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
 . The job runs only when both of these conditions are true:
 ** The PR comes from a branch in the repository (not a fork).
 ** The sender of the event is not `cursor[bot]`.
-. The job looks for an earlier comment with the hidden marker `<!-- cursor-review: <head SHA> -->`.
+. The job looks for an earlier comment with the hidden marker `<!-- cursor-review: <head SHA> -->`
+  from the owner of `CURSOR_REVIEW_TOKEN`.
   If it finds one, it does not post again.
+  A marker from another user does not count, so nobody else can stop the review of a head.
 . The job posts the comment with `CURSOR_REVIEW_TOKEN`.
   The comment shows the maintainer as its author.
 . The job waits up to 5 minutes for a new `cursor[bot]` comment ("Taking a look!").
