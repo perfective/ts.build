@@ -74,22 +74,22 @@ If the maintainer gave the version, use that version.
 If you are not sure, use a minor version and give the reason in the report.
 A change to a new TypeScript line usually starts the next `@perfective/build` version.
 
-## 3. Update the version and the lockfile
+## 3. Update the version
 
-Skip this step if both of these conditions are true:
-
-- `package.json` already has the new version.
-- `npm update` already ran.
-
-`publish-pr.yaml` does these two steps before Claude starts.
+Skip this step if `package.json` already has the new version.
+`publish-pr.yaml` sets the version before Claude starts.
 In that case, do not change `package.json` or `package-lock.json` again.
 
-Otherwise, run these commands:
+Otherwise, run this command:
 
 ```bash
 npm version <version> --no-git-tag-version
-npm update
 ```
+
+This command sets the version in `package.json` and `package-lock.json`, and changes nothing else.
+Do not run `npm update` or `npm install`:
+the Publish commit ships the lockfile that was reviewed on `main`.
+Renovate refreshes the transitive dependencies in its weekly lock file maintenance PR.
 
 Make sure that the `peerDependencies` ranges agree with the installed versions.
 

@@ -40,6 +40,9 @@ Documentation in this repository uses https://sembr.org/[semantic line breaks]
 * Behavior: Dependency Dashboard; one PR per dependency; no automerge;
   `rangeStrategy: bump` so pins in `package.json` move with the lockfile;
   labels for review triage and security.
+* Lock file maintenance: each week, Renovate regenerates `package-lock.json` in one PR (`Refresh the lockfile`).
+  This PR is the only path for transitive updates;
+  the Publish commit only sets the version and ships the lockfile that was reviewed on `main`.
 * Process: an agent (or human) reviews each PR against Perfective rules,
   then squash-merge with a Perfective commit title
   (e.g. `Update @babel/core to v7.29.6`);
