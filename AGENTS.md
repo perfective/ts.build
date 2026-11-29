@@ -199,7 +199,10 @@ Release steps:
     - It keeps `README.adoc` and `README.md` in sync with each other and with the peer ranges in `package.json`.
       It does not change the peer ranges.
       It marks the delivered roadmap items.
+    - The `claude` label approves the release only when its sender has write access to the repository.
     - It stops if the tag exists or if the Publish PR is merged.
+      The job checks the tag, the merged PR, and the branch after it gets the `publish-pr-<version>` lock.
+      Thus, a run that waited in the queue continues the branch or the PR that the run ahead of it made.
     - To continue on the same branch, remove the `claude` label from the issue and add it again,
       or post an `@claude` request on the PR.
     - Claude uses the same tools.
