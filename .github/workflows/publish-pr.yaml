@@ -627,6 +627,12 @@ jobs:
                   if [ -n "${SELECTED}" ]; then
                       selected="$(gh pr view "${SELECTED}" --json state,url,baseRefName)"
                       base="$(jq -r '.baseRefName' <<<"${selected}")"
+                      # A merge while the job ran is final: a retry stops on the merged PR,
+                      # and the next step is the tag.
+                      if [ "$(jq -r '.state' <<<"${selected}")" = MERGED ]; then
+                          echo "::error::PR #${SELECTED} was merged while the job ran. Check that it has every fix."
+                          exit 1
+                      fi
                       # An open PR that was retargeted while the job ran is not a missing PR:
                       # the retry comment would not apply to it.
                       if [ "$(jq -r '.state' <<<"${selected}")" = OPEN ] \
