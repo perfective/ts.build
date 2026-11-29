@@ -22,6 +22,9 @@ Cursor Fix has Claude fix the findings on Renovate PRs and Claude issue PRs, in 
 
 * Tell Cursor not to repeat a finding from a resolved thread, or a finding that the maintainer declined,
 unless the new head changes that code.
+* Match the Cursor acknowledgement to the request for the head,
+when Cursor gives a link to the request (for example, a reaction on it or the SHA in the first answer).
+Now the wait step accepts any `cursor[bot]` comment after the request.
 
 
 == Quality control

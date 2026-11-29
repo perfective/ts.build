@@ -533,6 +533,10 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   The job uses `pull_request_target`, so it runs from `main`, and a workflow that a PR changes cannot read the token.
   The job never checks out or runs PR code.
 - The job fails when the token is missing or when Cursor does not acknowledge the request within 5 minutes.
+- The job accepts any `cursor[bot]` comment after the request as the acknowledgement.
+  Cursor's acknowledgement does not quote the request, has no reaction on it, and has no head SHA,
+  so a late answer for an earlier head can turn the check of the new head green.
+  For the evidence, refer to [the Cursor review spec](specs/cursor-review.adoc).
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.

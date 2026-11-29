@@ -123,6 +123,7 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
   The comment shows the maintainer as its author.
 . The job waits up to 5 minutes for a new `cursor[bot]` comment ("Taking a look!").
   If none comes, the job fails.
+  The job cannot match this comment to its own request (refer to <<acknowledgement>>).
 . Cursor reviews the PR and posts its review and inline comments as `cursor[bot]`.
 
 The `cursor-review-<number>` concurrency group cancels a waiting request when a newer head arrives.
@@ -392,6 +393,35 @@ that the Cursor app has access to the repository, and that `@cursoragent review`
 * Cursor selects the model for a mention-started review.
   The workflow cannot set the model or its parameters.
 
+[[acknowledgement]]
+=== The acknowledgement has no link to the request
+
+The wait step accepts any `cursor[bot]` issue comment at or after the time of the request comment.
+Thus, a late answer to the request for an earlier head can turn the check of the new head green,
+also when Cursor ignored the new request.
+Cursor gives nothing that links its answer to one request or one head:
+
+* The acknowledgement is a new issue comment, about 6 seconds after the request.
+  Issue comments have no reply field, and the comment does not quote the request.
+  Cursor edits the same comment later (after about 4 to 5 minutes) into its result.
+  On #101, comment 7254407331 came 6 seconds after request 7254406173,
+  and its final text links to the summary, comment 7254455980, which came 4.5 minutes later.
+* Cursor adds no reaction to the request comment (#88, #100, and #101).
+* The head SHA is in Cursor's text only when the model writes it,
+  and only after the edit, not in the acknowledgement:
+** #100 and #101: the full SHA ("No findings on head `<SHA>`").
+** #88, head `637c180`: only the short SHA.
+** #88, head `150882e`: no SHA in any of the Cursor comments.
+* A review on the commit (`commit_id`) exists only when the review has findings:
+  #88 got a review on `150882e` 4.5 minutes after the request.
+  On #100 and #101, "The review API rejected this agent's token", and Cursor posted no review.
+
+Thus, a match on the SHA or on a review would turn a working review red, and it would not come within 5 minutes.
+The check stays a test that Cursor answers requests from the maintainer's account,
+not a proof that Cursor accepted the request for this head.
+The risk is low: Cursor answers within seconds, so the late answer must come after the next push,
+and Cursor must ignore the new request.
+
 
 [[open-items]]
 == Open items
@@ -399,6 +429,9 @@ that the Cursor app has access to the repository, and that `@cursoragent review`
 * **Fix loop.** Claude fixes Cursor's findings in rounds 1 and 2.
   From round 3, it reports and adds `help wanted`.
   A finding that Claude disputes is **NEEDS HUMAN**, and the thread stays open for the maintainer.
+* **Acknowledgement of the head.** Match the acknowledgement to the request when Cursor gives a link,
+  for example a reaction on the request comment or the SHA in the first answer
+  (refer to <<acknowledgement>>).
 * **Repeated findings.** Tell Cursor not to repeat a finding from a resolved thread
   or a finding that the maintainer declined, unless the new head changes that code.
 * **Repository settings** in `ts.build`:
