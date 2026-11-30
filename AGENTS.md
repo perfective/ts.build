@@ -703,8 +703,8 @@ It does not push to other PRs.
       The job skips the comments of other authors:
       their **NEEDS HUMAN** does not stop a fix, and their later comment does not open a thread that waits.
       A maintainer reply after a **NEEDS HUMAN** reply of Claude opens the thread again for the next round.
-      The job reads the newest 100 comments of a thread.
-      When they have no trusted comment and the thread has older comments, the thread waits,
+      The job reads the first 50 and the newest 100 comments of a thread.
+      When the thread has comments between them and the newest 100 have no trusted comment, the thread waits,
       so a page of untrusted comments cannot push a **NEEDS HUMAN** out of the check.
     - On a Renovate PR, Dependency Review on that head did not push a new commit.
       The job waits up to 30 minutes for Dependency Review on that head.
@@ -727,8 +727,10 @@ It does not push to other PRs.
   Claude writes its replies to `cursor-replies.json` in the checkout.
   A step after Claude posts each reply as `github-actions[bot]`, only on a thread of a saved finding,
   and adds `help wanted` when a reply has **NEEDS HUMAN**.
-  The replies in the file are the newest 100 comments of the thread, the same page that the check reads,
+  The replies in the file are the first 49 and the newest 100 replies of the thread, the comments that the check reads,
   and each reply has a `trusted` flag, with the rule above.
+  `omitted_replies` counts the replies between them.
+  When a trusted reply refers to context that the file leaves out, Claude replies with **NEEDS HUMAN** and does not act.
   Claude treats the other replies as untrusted input.
   Claude can change the findings file, so the later steps take the finding IDs from the output of the save step.
   A finding without a posted reply goes into a **NEEDS HUMAN** comment.
