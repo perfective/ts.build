@@ -289,6 +289,8 @@ Release steps:
       When the version starts a new line, the summary also names the newest version of the previous line.
       It gives the `npm dist-tag add` command that starts the LTS line of that version,
       a deprecation command without that version, and a deprecation command that ends the line.
+      A rerun that finds the version on npm with `latest` writes the same commands
+      while the previous line has no `lts-*` dist-tag.
       The command names each version below the highest supported version
       that `latest` and the `lts-*` dist-tags do not point to.
       It names exact versions, not a range,
