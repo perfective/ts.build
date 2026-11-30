@@ -360,14 +360,17 @@ To test the read access, run `GH_TOKEN=<token> gh api repos/<owner>/<repo>/issue
 |The token expired or was revoked. Make a new token, and replace the secret.
 
 |"Cursor did not acknowledge the review request within 30 seconds."
-|Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
+|First, open the PR timeline: Cursor can answer after the last read of the job, about 45 seconds after the request.
+If Cursor answered the request late, Cursor was slow, and the account is not the cause.
+If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
+A rerun uses the same request time, so it fails again.
+To request again, delete the request comment and rerun the job, or push a new head.
 
 |"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
-|Compare the times of the request and of Cursor's answer on the PR.
+|Open the PR timeline, and compare the times of the request and of Cursor's answer.
 If Cursor answered the request late, Cursor was slow, and the account is not the cause.
 If the comment is a summary for an earlier head, Cursor ignored the request: check the account as in the row above.
-A rerun uses the same request time, so it fails again.
 To request again, delete the request comment and rerun the job, or push a new head.
 
 |No "Request the Cursor review" check
@@ -450,7 +453,8 @@ and it fails after about 45 seconds.
 * `created_at` does not change when Cursor edits the acknowledgement into its result.
 
 A comment that starts with "Reviewed <SHA>." for another head never counts,
-also with Markdown emphasis or code around the SHA, and also with a short SHA.
+also with Markdown emphasis (`*` or `_`) or code around the line or the SHA,
+with a short SHA, and with uppercase hex.
 A comment without this line counts by its time only.
 
 The check stays a test that Cursor answers requests from the maintainer's account,

@@ -122,21 +122,27 @@ jobs:
                   delays() {
                       gh api --paginate "/repos/${REPO}/issues/${NUMBER}/comments?per_page=100" \
                           | jq -cs --arg sha "${SHA}" --arg since "${SINCE}" '
+                              # The SHA ends before a character that is not a letter or a digit, also before `_`.
                               def named: first((.body // "")
-                                  | capture("^[*_`\\s]*Reviewed[*_`\\s]+(?<sha>[0-9a-f]{7,40})\\b") | .sha) // null;
+                                  | capture("^[*_`\\s]*Reviewed[*_`\\s]+(?<sha>[0-9a-fA-F]{7,40})(?![0-9A-Za-z])")
+                                  | .sha | ascii_downcase) // null;
                               [.[][] | select(.user.login == "cursor[bot]")
                                   | select(named as $named | $named == null or ($sha | startswith($named)))
                                   | (.created_at | fromdate) - ($since | fromdate)
                                   | select(. >= 0)] | sort'
                   }
-                  for _ in $(seq 1 9); do
-                      if delays | jq -e --argjson window "${WINDOW}" 'any(.[]; . <= $window)' > /dev/null; then
+                  # The last read decides: the step does not read the comments again after it.
+                  for attempt in $(seq 1 9); do
+                      found="$(delays)"
+                      if jq -e --argjson window "${WINDOW}" 'any(.[]; . <= $window)' <<< "${found}" > /dev/null; then
                           echo "Cursor acknowledged the review request."
                           exit 0
                       fi
-                      sleep 5
+                      if [ "${attempt}" -lt 9 ]; then
+                          sleep 5
+                      fi
                   done
-                  late="$(delays | jq -r '.[0] // ""')"
+                  late="$(jq -r '.[0] // ""' <<< "${found}")"
                   if [ -n "${late}" ]; then
                       echo "::error::No Cursor answer within ${WINDOW} seconds." \
                           "The first Cursor comment after the request came after ${late} seconds." \

@@ -25,7 +25,8 @@ unless the new head changes that code.
 * Match the Cursor result to the head, when Cursor starts each summary with `Reviewed <SHA>.`:
 Cursor Fix can check the SHA instead of the newest request marker,
 and a commit status on the head can show that Cursor reviewed it.
-Now the wait step accepts any `cursor[bot]` comment created in the first 30 seconds after the request.
+Now the wait step accepts a `cursor[bot]` comment created in the first 30 seconds after the request,
+unless the comment starts with `Reviewed <SHA>.` for another head.
 
 
 == Quality control
