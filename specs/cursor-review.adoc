@@ -327,6 +327,7 @@ gh api repos/<owner>/<repo>/environments/cursor-review --jq '.deployment_branch_
 gh api repos/<owner>/<repo>/environments/cursor-review/deployment-branch-policies --jq '[.branch_policies[].name]'
 gh api repos/<owner>/<repo>/environments/cursor-review/secrets --jq '[.secrets[].name]'
 gh api repos/<owner>/<repo>/actions/secrets --jq '[.secrets[].name]'
+gh api repos/<owner>/<repo>/actions/organization-secrets --jq '[.secrets[].name]'
 ----
 
 Expected results:
@@ -335,6 +336,26 @@ Expected results:
 * The branch policies are `["main"]`.
 * The environment secrets are `["CURSOR_REVIEW_TOKEN"]`.
 * The repository secrets do not include `CURSOR_REVIEW_TOKEN`.
+* The organization secrets that are granted to the repository do not include `CURSOR_REVIEW_TOKEN`.
+  A grant of the organization makes the token available to the workflow version in each PR,
+  as a repository secret does.
+  When the list includes it, remove the grant or the organization secret, and rotate the token.
+
+The last command uses `GET /repos/{owner}/{repo}/actions/organization-secrets`.
+It lists only the organization secrets that are shared with the repository.
+It needs access to the secrets of the repository,
+and a classic token with the `repo` scope or a fine-grained token with Secrets: read.
+When the command fails with `403` or `404`, the result does not show that the token is not granted.
+Then ask an organization owner to check the grants:
+
+* Open the repository → Settings → Secrets and variables → Actions → **Organization secrets**, or
+* run `gh api orgs/<owner>/actions/secrets --jq '.secrets[] | {name, visibility}'`.
+  If `CURSOR_REVIEW_TOKEN` is in the list, its grant is too wide:
+  `all` gives it to each repository, `private` to each private and internal repository,
+  and `selected` to the repositories of
+  `gh api orgs/<owner>/actions/secrets/CURSOR_REVIEW_TOKEN/repositories --jq '[.repositories[].full_name]'`.
+
+For the expected grants of the other workflow secrets, refer to the "Secrets" section of `AGENTS.md`.
 
 Then open or update a PR from a branch in the repository, and check these items:
 

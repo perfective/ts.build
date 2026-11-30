@@ -505,6 +505,61 @@ and the few writes that its task needs:
 It sets `permissions: contents: read`.
 It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `24.x`, and `26.x`.
 
+### Secrets
+
+Each workflow secret must be available only through the grant in this table.
+A repository secret and an organization secret are available to the workflow version in each PR
+from a branch in this repository.
+An environment secret is available only to a job that the environment allows.
+
+| Secret                    | Expected grant                                | Used by                                               |
+| ------------------------- | --------------------------------------------- | ----------------------------------------------------- |
+| `CURSOR_REVIEW_TOKEN`     | Only the `cursor-review` environment (`main`) | [Cursor Review](#cursor-review)                       |
+| `ISSUE_QUEUE_TOKEN`       | Only the `issue-queue` environment (`main`)   | [Issue Queue](#issue-queue)                           |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Only a repository secret of this repository   | Claude, Dependency Review, Cursor Fix, and Publish PR |
+
+- `CLAUDE_CODE_OAUTH_TOKEN` cannot be an environment secret that allows only `main`:
+  Dependency Review runs on `pull_request`, on the `refs/pull/<number>/merge` ref.
+  Do not grant it as an organization secret either:
+  that grant also gives it to the other repositories of the grant.
+- The `npm` environment of [Publish](.github/workflows/publish.yaml) has no secrets.
+  The job publishes through GitHub OIDC.
+
+To confirm the grants, run these commands with the maintainer's account (admin access to the repository):
+
+```bash
+gh api repos/perfective/ts.build/environments/cursor-review/secrets --jq '[.secrets[].name]'
+gh api repos/perfective/ts.build/environments/issue-queue/secrets --jq '[.secrets[].name]'
+gh api repos/perfective/ts.build/environments/npm/secrets --jq '[.secrets[].name]'
+gh api repos/perfective/ts.build/actions/secrets --jq '[.secrets[].name]'
+gh api repos/perfective/ts.build/actions/organization-secrets --jq '[.secrets[].name]'
+```
+
+Expected results:
+
+- The `cursor-review` environment secrets are `["CURSOR_REVIEW_TOKEN"]`.
+- The `issue-queue` environment secrets are `["ISSUE_QUEUE_TOKEN"]`.
+- The `npm` environment secrets are `[]`.
+- The repository secrets include `CLAUDE_CODE_OAUTH_TOKEN`,
+  and do not include `CURSOR_REVIEW_TOKEN` or `ISSUE_QUEUE_TOKEN`.
+- The organization secrets that are granted to this repository do not include any of the three secrets.
+
+The last command lists the organization secrets that are shared with the repository
+(`GET /repos/{owner}/{repo}/actions/organization-secrets`).
+It needs access to the secrets of the repository,
+and a classic token with the `repo` scope or a fine-grained token with Secrets: read.
+When the caller gets `403` or `404`, the result does not show that the list is empty.
+Then ask an organization owner to check the grants, in one of these ways:
+
+- Open the repository → Settings → Secrets and variables → Actions → **Organization secrets**.
+- Run `gh api orgs/perfective/actions/secrets --jq '.secrets[] | {name, visibility}'`.
+  For each secret with the `selected` visibility,
+  run `gh api orgs/perfective/actions/secrets/<name>/repositories --jq '[.repositories[].full_name]'`.
+  A secret with the `all` visibility is granted to each repository,
+  and a secret with the `private` visibility to each private and internal repository.
+
+For the Cursor setup, refer to the verify step of [the Cursor review spec](specs/cursor-review.adoc).
+
 ### Claude issue work
 
 The [Claude](.github/workflows/claude.yaml) workflow does maintainer `@claude` requests
