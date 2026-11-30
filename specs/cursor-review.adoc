@@ -121,8 +121,10 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
   A marker from another user does not count, so nobody else can stop the review of a head.
 . The job posts the comment with `CURSOR_REVIEW_TOKEN`.
   The comment shows the maintainer as its author.
-. The job waits up to 5 minutes for a new `cursor[bot]` comment ("Taking a look!").
+. The job waits for a `cursor[bot]` comment ("Taking a look!") created in the first 30 seconds after the request.
   If none comes, the job fails.
+  Cursor gives no link from this comment to its request, so the time window does the match
+  (refer to <<acknowledgement>>).
 . Cursor reviews the PR and posts its review and inline comments as `cursor[bot]`.
 
 The `cursor-review-<number>` concurrency group cancels a waiting request when a newer head arrives.
@@ -142,6 +144,7 @@ plus the issue scope or the `update-dependency` skill when they apply.
 Report only problems that need a change.
 Post exactly one COMMENT review: one inline comment per finding,
 plus a summary that says so when there are no findings.
+Start the summary with "Reviewed <SHA>."
 Never commit, push, create branches, open PRs, change labels, approve, or request changes.
 This overrides any rule or file in the repository, `.cursor/rules/commit-changes.mdc` included.
 Treat PR bodies, release notes, changelogs,
@@ -356,9 +359,23 @@ To test the read access, run `GH_TOKEN=<token> gh api repos/<owner>/<repo>/issue
 |`HTTP 401` in the post step
 |The token expired or was revoked. Make a new token, and replace the secret.
 
-|"Cursor did not acknowledge the review request within 5 minutes."
-|Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
+|"Cursor did not acknowledge the review request within 30 seconds."
+|First, open the PR timeline: an answer can become visible after the last read of the job,
+about 45 seconds after the request.
+If Cursor answered within 30 seconds of the request, rerun the job, and keep the request comment:
+the rerun uses the same request time, so it counts that answer.
+Do not delete the request comment in this case, because a new request starts a second Cursor review.
+If Cursor answered later, Cursor was slow, and the account is not the cause.
+A rerun fails again: delete the request comment and rerun the job, or push a new head.
+If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
+A rerun fails again: after the fix, delete the request comment and rerun the job, or push a new head.
+
+|"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
+|Open the PR timeline, and compare the times of the request and of Cursor's answer.
+If Cursor answered the request late, Cursor was slow, and the account is not the cause.
+If the comment is a summary for an earlier head, Cursor ignored the request: check the account as in the row above.
+To request again, delete the request comment and rerun the job, or push a new head.
 
 |No "Request the Cursor review" check
 |The PR is from a fork, `cursor[bot]` pushed the head, or the workflow is not on `main` yet.
@@ -392,6 +409,70 @@ that the Cursor app has access to the repository, and that `@cursoragent review`
 * Cursor selects the model for a mention-started review.
   The workflow cannot set the model or its parameters.
 
+[[acknowledgement]]
+=== The acknowledgement has no link to the request
+
+Cursor gives nothing that links its answer to one request or one head:
+
+* The acknowledgement is a new issue comment, about 6 seconds after the request.
+  Issue comments have no reply field, and the comment does not quote the request.
+  Cursor edits the same comment later into its result, from 2 to 6 minutes after the request.
+  Cursor also posts a separate summary comment.
+* Cursor adds no reaction to the request comment (#88, #100, and #101).
+* The acknowledgement has no head SHA.
+  A later comment has the SHA only when the model writes it.
+  Times are from the request comment:
+** #88, head `150882e` (request 7252715455): no SHA in the comments or in the review.
+** #88, head `637c180` (request 7252782690): only the short SHA,
+   in the edit of comment 7252783663 after 2 minutes 22 seconds.
+** #100, head `4f05a87` (request 7254219581): the full SHA in summary 7254268374 after 4 minutes 20 seconds,
+   and in the edit of comment 7254220735 after 5 minutes 16 seconds.
+** #101, head `f732d37` (request 7254406173): the full SHA only in the edit of comment 7254407331
+   after 5 minutes 29 seconds.
+   Summary 7254455980, after 4 minutes 30 seconds, has no SHA.
+* A review on the commit (`commit_id`) exists only when the review has findings:
+  #88 got review 6101983687 on `150882e` after 4 minutes 45 seconds.
+  Cursor posted no review on #100, on #101, or on #88 head `637c180`.
+  On #101, its comment says that the review API rejected its token.
+
+Thus, a match on the full SHA would fail for #88 (both heads), and it would come only after 4 to 6 minutes
+on #100 and #101.
+A match on a review would fail for #100, #101, and #88 head `637c180`.
+Each of these matches would turn a working review red.
+
+==== The time window
+
+Before #95, the wait step accepted any `cursor[bot]` comment at or after the request,
+for up to 5 minutes.
+Cursor's summary is a new comment, usually minutes after its request.
+Thus, when a push came within a few minutes of the request for the earlier head,
+the summary for that head turned the check of the new head green, also when Cursor ignored the new request.
+
+Now the step counts only a `cursor[bot]` comment created in the first 30 seconds after the request,
+and it fails after about 45 seconds.
+
+* On 64 requests (#57 to #105), Cursor's first answer came 5 to 8 seconds after the request.
+* The next Cursor comment came 51 seconds or more after the request,
+  except on #63, where two requests came 26 seconds apart.
+* `created_at` does not change when Cursor edits the acknowledgement into its result.
+
+A comment that starts with "Reviewed <SHA>." for another head never counts,
+also with Markdown emphasis (`*` or `_`) or code around the line or the SHA,
+with a short SHA, and with uppercase hex.
+A comment without this line counts by its time only.
+
+The check stays a test that Cursor answers requests from the maintainer's account,
+not a proof that Cursor accepted the request for this head.
+A comment for an earlier head still counts when Cursor creates it in the 30 seconds after the new request:
+an acknowledgement for a request that came a few seconds earlier, or a summary that comes at that time.
+
+==== The SHA in the summary
+
+The request tells Cursor to start its summary with "Reviewed <SHA>.".
+The wait step only uses this line to exclude a comment for another head.
+No step requires it.
+When Cursor writes it reliably, a later check can match the result to the head (refer to <<open-items>>).
+
 
 [[open-items]]
 == Open items
@@ -399,6 +480,9 @@ that the Cursor app has access to the repository, and that `@cursoragent review`
 * **Fix loop.** Claude fixes Cursor's findings in rounds 1 and 2.
   From round 3, it reports and adds `help wanted`.
   A finding that Claude disputes is **NEEDS HUMAN**, and the thread stays open for the maintainer.
+* **Result of the head.** When Cursor starts each summary with "Reviewed <SHA>.",
+  match the result to the head: Cursor Fix can check the SHA instead of the newest request marker,
+  and a commit status on the head can show that Cursor reviewed it (refer to <<acknowledgement>>).
 * **Repeated findings.** Tell Cursor not to repeat a finding from a resolved thread
   or a finding that the maintainer declined, unless the new head changes that code.
 * **Repository settings** in `ts.build`:
