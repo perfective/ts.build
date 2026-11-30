@@ -93,9 +93,40 @@ jobs:
                       echo "PR #${NUMBER} at ${HEAD_SHA} changes no workflow or agent configuration file."
                       exit 0
                   fi
+                  # Label the PR before the commit lookups: a timeout or a rate limit in the loop keeps the label.
+                  # `--force` also updates the description of an existing label.
+                  gh label create workflow-change --color B60205 --force \
+                      --description "The PR changes a GitHub Actions workflow or the agent configuration" \
+                      2> /dev/null || true
+                  gh pr edit "${NUMBER}" --add-label workflow-change
+                  {
+                      if [ -n "${files}" ]; then
+                          echo "## Workflow and agent configuration files changed"
+                      else
+                          echo "## File list incomplete"
+                      fi
+                      echo
+                      echo "Head: ${HEAD_SHA}"
+                      echo
+                      if [ -n "${files}" ]; then
+                          echo '```text'
+                          echo "${files}"
+                          echo '```'
+                          echo
+                      fi
+                      if [ -n "${truncated}" ]; then
+                          echo "The compare view lists only the first ${file_count} files."
+                          echo "Check the other files by hand."
+                          echo
+                      fi
+                  } >> "${GITHUB_STEP_SUMMARY}"
                   total="$(printf '%s' "${compare}" | jq '.[0].total_commits')"
-                  commits="$(printf '%s' "${compare}" | jq -r '.[].commits[].sha')"
-                  listed="$(printf '%s\n' "${commits}" | grep -c .)"
+                  # The loop checks at most 250 commits, as the PR commits endpoint listed,
+                  # so the job ends within its timeout and the rate limit of the token.
+                  limit=250
+                  commits="$(printf '%s' "${compare}" \
+                      | jq -r --argjson limit "${limit}" '[.[].commits[].sha][:$limit][]')"
+                  checked="$(printf '%s\n' "${commits}" | grep -c .)"
                   touching=
                   for sha in ${commits}; do
                       # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
@@ -109,40 +140,34 @@ jobs:
                           touching="${touching}${line}"$'\n'
                       fi
                   done
-                  # `--force` also updates the description of an existing label.
-                  gh label create workflow-change --color B60205 --force \
-                      --description "The PR changes a GitHub Actions workflow or the agent configuration" \
-                      2> /dev/null || true
-                  gh pr edit "${NUMBER}" --add-label workflow-change
                   {
-                      echo "## Workflow and agent configuration files changed"
-                      echo
-                      echo "Head: ${HEAD_SHA}"
-                      echo
-                      echo '```text'
-                      echo "${files}"
-                      echo '```'
-                      if [ -n "${truncated}" ]; then
-                          echo
-                          echo "The compare view lists only the first ${file_count} files."
-                          echo "Check the other files by hand."
-                      fi
-                      echo
                       echo "## Commits that change them"
                       echo
                       echo '```text'
                       printf '%s' "${touching}"
                       echo '```'
-                      if [ "${total}" -gt "${listed}" ]; then
+                      if [ "${total}" -gt "${checked}" ]; then
                           echo
-                          echo "The PR has ${total} commits, and the API lists only the first ${listed}."
+                          echo "The PR has ${total} commits, and the job checked only the first ${checked}."
                           echo "Check the other commits by hand."
                       fi
                       echo
-                      echo "This PR's own workflow runs had access to the repository secrets,"
-                      echo "and the agent runs on its branch used its agent configuration."
-                      echo "Review the change. If nobody expected it, rotate the secrets."
+                      if [ -n "${files}" ] || [ -n "${touching}" ]; then
+                          echo "This PR's own workflow runs had access to the repository secrets,"
+                          echo "and the agent runs on its branch used its agent configuration."
+                          echo "Review the change. If nobody expected it, rotate the secrets."
+                      else
+                          echo "The listed files and the checked commits change no workflow"
+                          echo "or agent configuration file."
+                          echo "Check the other files by hand before merging."
+                      fi
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes workflow or agent configuration files." \
-                      "Review them before merging."
+                  if [ -n "${files}" ] || [ -n "${touching}" ]; then
+                      echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes workflow or agent configuration files." \
+                          "Review them before merging."
+                  else
+                      echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes ${file_count} or more files," \
+                          "and the compare view does not list them all." \
+                          "Check them for workflow or agent configuration changes before merging."
+                  fi
                   exit 1

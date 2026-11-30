@@ -709,6 +709,10 @@ The maintainer must examine each of these changes.
   Thus, a later push that drops the change does not make a running job pass.
   The compare view lists at most 300 files.
   When it lists 300, the job fails and asks the maintainer to check the other files.
+  When none of the 300 files is watched, the job reports the list as incomplete, not as a confirmed change.
+- The job adds the label before it reads the files of each commit,
+  so a timeout or a rate limit in those reads keeps the label.
+  It reads at most 250 commits, and it reports how many commits remain for a manual check.
 - The job runs only when the PR's diff with its base changes a watched file.
   A later push that drops that change from the diff does not start the job, so the latest head has no red check.
   The `workflow-change` label stays, and it is the signal that remains.
