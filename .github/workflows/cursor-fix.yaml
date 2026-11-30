@@ -395,6 +395,7 @@ jobs:
                         The workflow then adds the `help wanted` label.
                       Commit all fixes as one commit to the branch `${{ needs.route.outputs.branch }}`
                       with `mcp__github_file_ops__commit_files`, in the commit style of `AGENTS.md`.
+                      Call the tool once: the workflow counts only one commit, and it resolves no threads after two.
                       If there is nothing to fix, do not commit.
                       After the commit is on the branch, write one reply for each finding
                       to `cursor-replies.json` in the root of the checkout (do not commit it), as a JSON array of `{"comment_id": <number>, "body": "<text>"}`.
@@ -472,7 +473,14 @@ jobs:
                   echo "::error::Claude did not run. See the workflow log of the Claude step."
                   exit 1
 
-            # A commit counts only when it descends from the reviewed commit.
+            # Count only the commit that this run made.
+            # The action writes each SDK message, the tool results too, to its execution file in `RUNNER_TEMP`
+            # after Claude ends, and Claude edits only in the checkout.
+            # Thus, the SHA in the result of a commit tool comes from the tool, not from the text of Claude.
+            # The commit counts only when it is the one commit of the run, the branch tip,
+            # a direct child of the reviewed commit, verified by GitHub, and authored by the Claude GitHub App.
+            # `state` is `none` (no commit, and the tip is the reviewed commit), `verified`, or `unverified`.
+            # `sha` is the verified commit, or the reviewed commit otherwise.
             - name: Check whether Claude committed
               if: ${{ !cancelled() && steps.head.outputs.current == 'true' }}
               id: after
@@ -482,18 +490,98 @@ jobs:
                   GH_REPO: ${{ github.repository }}
                   BRANCH: ${{ needs.route.outputs.branch }}
                   BEFORE: ${{ needs.route.outputs.sha }}
+                  EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
               run: |
                   set -euo pipefail
-                  after="$(gh api "/repos/${GH_REPO}/git/ref/heads/${BRANCH}" --jq '.object.sha')"
-                  pushed=false
-                  if [ "${after}" != "${BEFORE}" ] \
-                      && [ "$(gh api "/repos/${GH_REPO}/compare/${BEFORE}...${after}" --jq '.status')" = "ahead" ]; then
-                      pushed=true
+                  # The SHAs of the commits that the commit tools of this run made.
+                  # Only a successful `tool_result` of a `tool_use` of a commit tool counts.
+                  # A SHA in a text of Claude does not count.
+                  recorded=
+                  readable=false
+                  if [ -n "${EXECUTION_FILE}" ] && [ -f "${EXECUTION_FILE}" ] \
+                      && recorded="$(jq -r '
+                          [.[] | select(.type == "assistant") | .message.content[]? | objects
+                              | select(.type == "tool_use")
+                              | select(.name == "mcp__github_file_ops__commit_files"
+                                  or .name == "mcp__github_file_ops__delete_files")
+                              | .id] as $uses
+                          | [.[] | select(.type == "user") | .message.content[]? | objects
+                              | select(.type == "tool_result" and (.is_error | not))
+                              | select(.tool_use_id as $id | $uses | index($id))
+                              | .content
+                              | if type == "string" then . else map(select(.type == "text") | .text) | join("") end
+                              | (fromjson? // empty) | .commit.sha? | strings | select(test("^[0-9a-f]{40}$"))]
+                          | unique | .[]' "${EXECUTION_FILE}")"; then
+                      readable=true
+                  else
+                      echo "::warning::The workflow cannot read the execution file of the Claude step."
                   fi
+                  commits=()
+                  if [ -n "${recorded}" ]; then
+                      mapfile -t commits <<< "${recorded}"
+                  fi
+                  after="$(gh api "/repos/${GH_REPO}/git/ref/heads/${BRANCH}" --jq '.object.sha')"
+                  state=unverified
+                  sha="${BEFORE}"
+                  reason=
+                  if [ "${#commits[@]}" -eq 0 ]; then
+                      if [ "${after}" = "${BEFORE}" ]; then
+                          state=none
+                      elif [ "${readable}" = "true" ]; then
+                          reason="This run made no commit, but the branch tip is \`${after}\`."
+                      else
+                          reason="The workflow cannot read the commits of this run, and the branch tip is \`${after}\`."
+                      fi
+                  elif [ "${#commits[@]}" -gt 1 ]; then
+                      reason="This run made ${#commits[@]} commits, not one: ${commits[*]}."
+                  elif [ "${after}" != "${commits[0]}" ]; then
+                      reason="The branch tip \`${after}\` is not the commit \`${commits[0]}\` of this run."
+                  else
+                      commit="$(gh api "/repos/${GH_REPO}/commits/${after}")"
+                      if ! jq -e --arg before "${BEFORE}" '[.parents[].sha] == [$before]' \
+                          <<< "${commit}" > /dev/null; then
+                          reason="The commit \`${after}\` of this run is not a direct child of the reviewed commit."
+                      elif ! jq -e '.commit.verification.verified == true' <<< "${commit}" > /dev/null; then
+                          reason="GitHub does not verify the signature of the commit \`${after}\` of this run."
+                      elif ! jq -e '.author.login == "claude[bot]" and .author.type == "Bot"' \
+                          <<< "${commit}" > /dev/null; then
+                          reason="The Claude GitHub App is not the author of the commit \`${after}\` of this run."
+                      else
+                          state=verified
+                          sha="${after}"
+                      fi
+                  fi
+                  echo "Commit state: ${state}. ${reason}"
                   {
-                      echo "pushed=${pushed}"
-                      echo "sha=${after}"
+                      echo "state=${state}"
+                      echo "sha=${sha}"
+                      echo "tip=${after}"
+                      echo "reason=${reason}"
                   } >> "${GITHUB_OUTPUT}"
+
+            # The workflow resolves no thread when it cannot tie the branch tip to this run.
+            # The later steps still run: the replies are posted, and the round marker stops a second run for this head.
+            - name: Report an unverified commit
+              if: >-
+                  ${{ !cancelled() && steps.head.outputs.current == 'true'
+                  && steps.after.outputs.state == 'unverified' }}
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  PR: ${{ needs.route.outputs.pr }}
+                  REASON: ${{ steps.after.outputs.reason }}
+                  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+              run: |
+                  set -euo pipefail
+                  gh pr comment "${PR}" --body "$(printf '%s\n%s\n\n%s\n\n%s\n' \
+                      "**NEEDS HUMAN**: the Cursor fix run (${RUN}) cannot tie the branch tip to its commit." \
+                      "${REASON}" \
+                      'The workflow resolved no threads. Examine the branch tip and the open Cursor threads.' \
+                      '*Posted by GitHub Actions (Cursor Fix workflow)*')"
+                  gh pr edit "${PR}" --add-label "help wanted"
+                  echo "::error::${REASON}"
+                  exit 1
 
             # Post the replies that Claude wrote, only on the threads of the saved findings.
             # The IDs come from the output of the save step: Claude can rewrite the findings file.
@@ -585,10 +673,14 @@ jobs:
                   fi
 
             # A thread is resolved only when it is a saved finding, and the last reply, which the step above posted for Claude,
-            # names the full SHA of its commit or of the reviewed commit, and does not ask for a decision.
+            # names the full SHA of the verified commit of this run or of the reviewed commit,
+            # and does not ask for a decision.
+            # No thread is resolved when the workflow cannot tie the branch tip to this run.
             # `continue-on-error` keeps a GraphQL failure from hiding that the commit landed.
             - name: Resolve the threads Claude fixed
-              if: ${{ !cancelled() && steps.head.outputs.current == 'true' }}
+              if: >-
+                  ${{ !cancelled() && steps.head.outputs.current == 'true'
+                  && (steps.after.outputs.state == 'verified' || steps.after.outputs.state == 'none') }}
               continue-on-error: true
               working-directory: ${{ runner.temp }}
               env:
@@ -650,15 +742,23 @@ jobs:
                   PR: ${{ needs.route.outputs.pr }}
                   ROUND: ${{ needs.route.outputs.round }}
                   BEFORE: ${{ needs.route.outputs.sha }}
-                  PUSHED: ${{ steps.after.outputs.pushed }}
+                  STATE: ${{ steps.after.outputs.state }}
                   AFTER: ${{ steps.after.outputs.sha }}
+                  TIP: ${{ steps.after.outputs.tip }}
               run: |
                   set -euo pipefail
-                  if [ "${PUSHED}" = "true" ]; then
-                      result="Claude pushed \`${AFTER}\`. Cursor reviews it next."
-                  else
-                      result="Claude did not push a commit. The open findings wait for the maintainer."
-                  fi
+                  case "${STATE}" in
+                      verified)
+                          result="Claude pushed \`${AFTER}\`. Cursor reviews it next."
+                          ;;
+                      none)
+                          result="Claude did not push a commit. The open findings wait for the maintainer."
+                          ;;
+                      *)
+                          result="The branch tip \`${TIP}\` is not a verified commit of this run."
+                          result="${result} No threads were resolved."
+                          ;;
+                  esac
                   gh pr comment "${PR}" --body "$(printf '%s\n%s\n\n%s\n\n%s\n' \
                       "Cursor fix round ${ROUND} of 2 for \`${BEFORE}\`." \
                       "${result}" \
