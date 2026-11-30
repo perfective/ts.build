@@ -7,10 +7,6 @@ on:
 # npm trusted publishing is bound to this file name (`publish.yaml`), not to the trigger.
 permissions: {}
 
-concurrency:
-    group: publish-${{ github.ref }}
-    cancel-in-progress: false
-
 jobs:
     verify:
         name: Verify the tag
@@ -237,6 +233,13 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 10
         environment: npm
+        # One publish at a time for all tags, so two runs cannot read and move a dist-tag at the same time.
+        # The verify and build jobs of different tags still run in parallel.
+        concurrency:
+            group: publish
+            cancel-in-progress: false
+            # Keep each pending publish: the default queue keeps one, and a newer one cancels it.
+            queue: max
         permissions:
             id-token: write # Required for OIDC (npm trusted publishing and provenance)
 
@@ -277,5 +280,23 @@ jobs:
                   if npm view "${NAME}@${VERSION}" version > /dev/null 2>&1; then
                       echo "::notice::${NAME}@${VERSION} is already on npm."
                       exit 0
+                  fi
+                  # `npm publish --tag` always moves the dist-tag, so a version that is not newer must not get it.
+                  # The `publish` group runs one publish at a time, so the dist-tag cannot change after this check.
+                  # A failed request stops the job. An empty value means that the dist-tag does not exist yet.
+                  current="$(npm view "${NAME}" "dist-tags.${DIST_TAG}")"
+                  if [ -n "${current}" ]; then
+                      # The semver package that npm itself bundles: the job installs nothing.
+                      semver="$(npm root --global)/npm/node_modules/semver"
+                      # A missing module or an invalid version stops the job.
+                      newer="$(node -e '
+                          const semver = require(process.argv[1]);
+                          console.log(semver.gt(process.argv[2], process.argv[3], { loose: false }));
+                      ' "${semver}" "${VERSION}" "${current}")"
+                      if [ "${newer}" != true ]; then
+                          echo "::error::The npm dist-tag ${DIST_TAG} is ${current}, which is not lower than ${VERSION}." \
+                              "The job does not publish ${VERSION}, so ${DIST_TAG} does not move backward."
+                          exit 1
+                      fi
                   fi
                   npm publish --provenance --ignore-scripts --tag "${DIST_TAG}" ./dist

@@ -252,6 +252,15 @@ Release steps:
       with provenance through GitHub OIDC and `--ignore-scripts`.
       It does not check out or install the repository.
     - The job skips versions that are already on npm.
+    - All `npm` jobs use one `publish` concurrency group with `queue: max`.
+      Thus, only one publish runs at a time, and a waiting publish is not canceled.
+      The `verify` and `build` jobs of different tags still run at the same time.
+    - Before the publish, the job reads the version of its dist-tag on npm.
+      `npm publish --tag` always moves the dist-tag.
+      Thus, when that version is the same or newer, the job fails and does not publish.
+      The maintainer then decides how to publish the version.
+      The job compares the versions with the `semver` package that npm bundles.
+      When the request to npm or the comparison fails, the job fails too.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
       npm trusted publishing uses them.
 5.  The maintainer makes the GitHub Release manually.
@@ -750,6 +759,7 @@ The maintainer must examine each of these changes.
 - Cursor Review uses its own `cursor-review-<number>` group, and a newer head cancels the waiting request.
 - The route job of Cursor Fix uses `cursor-fix-route-<number>`.
   Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.
+- The `npm` job of Publish uses one `publish` group for all tags, with `queue: max`.
 - Issue Queue uses one `issue-queue` group for all queues, with `queue: max`.
   A job that waits sees the labels that the job before it added.
 
