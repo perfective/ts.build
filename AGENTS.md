@@ -544,7 +544,8 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
 - A rerun uses the time of the same request.
   When Cursor answered within the window, rerun the job and keep the request comment:
   a new request starts a second Cursor review.
-  When Cursor answered after the window, delete the request comment and rerun the job, or push a new head.
+  When Cursor answered after the window or did not answer, delete the request comment and rerun the job,
+  or push a new head.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.

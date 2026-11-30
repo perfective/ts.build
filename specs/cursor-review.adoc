@@ -369,6 +369,7 @@ If Cursor answered later, Cursor was slow, and the account is not the cause.
 A rerun fails again: delete the request comment and rerun the job, or push a new head.
 If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
+A rerun fails again: after the fix, delete the request comment and rerun the job, or push a new head.
 
 |"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
 |Open the PR timeline, and compare the times of the request and of Cursor's answer.
