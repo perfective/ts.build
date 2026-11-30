@@ -241,6 +241,7 @@ Release steps:
       Thus, a rerun of `verify` fails if the tag now points to a different commit.
       A rerun of only the failed `npm` job reuses `verify` and `build`, and publishes the artifact of the verified commit.
     - The tag commit must be on `main` or on `vX.Y.x`.
+      Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
       The version must have a changelog section.
     - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, and `npm run dist`.
@@ -261,9 +262,15 @@ Release steps:
       Thus, when the version of the selected dist-tag is the same or newer, the job fails and does not publish.
       A stable version from `main` that is lower than `latest` also fails.
       The job compares the versions with the `semver` package that npm bundles.
-      When a request to npm or the comparison fails, the job fails too.
+      The job reads the published versions and the dist-tags once, as JSON,
+      because `npm view <package> dist-tags.lts-v0.5` splits the tag on the dot.
+      When a request to npm or the comparison fails, the job fails too:
+      a registry error cannot look like a missing version.
     - After the publish, the job writes an `npm deprecate` command to the step summary.
-      The command deprecates each version below or between the versions of `latest` and the `lts-*` dist-tags.
+      The command names each version below the highest supported version
+      that `latest` and the `lts-*` dist-tags do not point to.
+      It names exact versions, not a range,
+      so a version that a later run publishes to an `lts-*` dist-tag does not match it.
       Trusted publishing cannot deprecate, so the maintainer runs the command with their own npm login.
       Deprecated versions still install from lockfiles and exact pins, with a warning.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
@@ -281,8 +288,11 @@ npm dist-tags:
   From v1, only the newest minor of an LTS major gets backports.
 - Only the versions of `latest` and the `lts-*` dist-tags are supported, and the other versions are deprecated.
   No LTS lines are planned before v1.0.
-  To end an LTS line, remove its dist-tag with `npm dist-tag rm <package> lts-<line>`
-  and run the deprecation command again.
+  To end an LTS line, do these steps:
+    1.  Read the version of its dist-tag with `npm view <package> dist-tags --json`.
+    2.  Remove the dist-tag with `npm dist-tag rm <package> lts-<line>`.
+    3.  Deprecate that version with `npm deprecate '<package>@<version>' '<message>'`.
+        An earlier deprecation command does not name it, because it was supported then.
 
 ## Dependency maintenance
 
