@@ -707,12 +707,16 @@ The maintainer must examine each of these changes.
 - The job judges the head SHA of its event (`github.event.pull_request.head.sha`), not the current head of the PR.
   It reads the files and the commits of the compare view between the base SHA of the event and that head SHA.
   Thus, a later push that drops the change does not make a running job pass.
-  The compare view lists at most 300 files.
-  When it lists 300, the job fails and asks the maintainer to check the other files.
-  When none of the 300 files is watched, the job reports the list as incomplete, not as a confirmed change.
-- The job adds the label before it reads the files of each commit,
-  so a timeout or a rate limit in those reads keeps the label.
-  It reads at most 250 commits, and it reports how many commits remain for a manual check.
+  The compare view lists at most 300 files, so a list of 300 files may omit files.
+  At 300 files, the job fails and asks the maintainer to check the full diff.
+- Only a watched file in the list of the head makes a confirmed change.
+  When none of the 300 listed files is watched, the job reports that the list may be incomplete.
+  A checked commit that changed a watched file, for example an edit that a later commit reverted,
+  is listed on its own, so the maintainer can examine the runs at that commit.
+- The job reads the first page of the compare view, which has the files.
+  It adds the label before any other request, so a failed later page, a timeout, or a rate limit keeps the label.
+  Then it reads only the commit pages that it needs, at most 250 commits,
+  and it reports how many commits remain for a manual check.
 - The job runs only when the PR's diff with its base changes a watched file.
   A later push that drops that change from the diff does not start the job, so the latest head has no red check.
   The `workflow-change` label stays, and it is the signal that remains.

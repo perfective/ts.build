@@ -70,8 +70,10 @@ jobs:
               run: |
                   set -euo pipefail
                   # The three-dot compare view diffs the head SHA with its merge base, as the PR's diff does.
-                  # Its pages list all the commits up to the head SHA, and the first page lists up to 300 files.
-                  compare="$(gh api --paginate --slurp "/repos/${REPO}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=100")"
+                  # Its first page lists up to 300 files and the first 100 commits, oldest first.
+                  # Later pages list only commits, so the job reads them after it labels the PR.
+                  compare_url="/repos/${REPO}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=100"
+                  first="$(gh api "${compare_url}&page=1")"
                   # A rename keeps the old path in `previous_filename`: a move out of the directory counts too.
                   # Keep `watched_path` the same as the `paths` filter above.
                   watched='def watched_path: . as $p
@@ -80,20 +82,21 @@ jobs:
                           or (["AGENTS.md", "CLAUDE.md", ".mcp.json", "renovate.json", ".github/CODEOWNERS"]
                               | any(. == $p));
                       def watched: (.filename // "" | watched_path) or (.previous_filename // "" | watched_path);'
-                  files="$(printf '%s' "${compare}" | jq -r "${watched}"' .[0].files // [] | .[] | select(watched)
+                  files="$(printf '%s' "${first}" | jq -r "${watched}"' .files // [] | .[] | select(watched)
                       | "\(.status) \(.filename)"
                           + (if .previous_filename then " (from \(.previous_filename))" else "" end)')"
-                  file_count="$(printf '%s' "${compare}" | jq '.[0].files // [] | length')"
-                  # The compare view lists at most 300 files, so a full list can hide a watched file: fail closed.
-                  truncated=
+                  file_count="$(printf '%s' "${first}" | jq '.files // [] | length')"
+                  # The compare view lists at most 300 files.
+                  # At that limit, it may omit files, and one of them can be watched: fail closed.
+                  at_limit=
                   if [ "${file_count}" -ge 300 ]; then
-                      truncated=1
+                      at_limit=1
                   fi
-                  if [ -z "${files}" ] && [ -z "${truncated}" ]; then
+                  if [ -z "${files}" ] && [ -z "${at_limit}" ]; then
                       echo "PR #${NUMBER} at ${HEAD_SHA} changes no workflow or agent configuration file."
                       exit 0
                   fi
-                  # Label the PR before the commit lookups: a timeout or a rate limit in the loop keeps the label.
+                  # Label the PR before any other request: a failed page, a timeout, or a rate limit keeps the label.
                   # `--force` also updates the description of an existing label.
                   gh label create workflow-change --color B60205 --force \
                       --description "The PR changes a GitHub Actions workflow or the agent configuration" \
@@ -103,7 +106,7 @@ jobs:
                       if [ -n "${files}" ]; then
                           echo "## Workflow and agent configuration files changed"
                       else
-                          echo "## File list incomplete"
+                          echo "## File list may be incomplete"
                       fi
                       echo
                       echo "Head: ${HEAD_SHA}"
@@ -114,19 +117,30 @@ jobs:
                           echo '```'
                           echo
                       fi
-                      if [ -n "${truncated}" ]; then
-                          echo "The compare view lists only the first ${file_count} files."
-                          echo "Check the other files by hand."
+                      if [ -n "${at_limit}" ]; then
+                          echo "The compare view lists ${file_count} files, its limit, so it may omit files."
+                          echo "Check the full diff of the PR by hand."
                           echo
                       fi
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  total="$(printf '%s' "${compare}" | jq '.[0].total_commits')"
-                  # The loop checks at most 250 commits, as the PR commits endpoint listed,
-                  # so the job ends within its timeout and the rate limit of the token.
+                  # The job checks at most 250 commits, as the PR commits endpoint listed,
+                  # so it ends within its timeout and the rate limit of the token.
+                  # It reads only the commit pages that it needs for them.
                   limit=250
-                  commits="$(printf '%s' "${compare}" \
-                      | jq -r --argjson limit "${limit}" '[.[].commits[].sha][:$limit][]')"
-                  checked="$(printf '%s\n' "${commits}" | grep -c .)"
+                  total="$(printf '%s' "${first}" | jq '.total_commits')"
+                  commits="$(printf '%s' "${first}" | jq -r '.commits[].sha')"
+                  page=2
+                  while [ "$(printf '%s\n' "${commits}" | grep -c .)" -lt "${limit}" ] \
+                      && [ "$(( (page - 1) * 100 ))" -lt "${total}" ]; do
+                      more="$(gh api "${compare_url}&page=${page}" --jq '.commits[].sha')"
+                      if [ -z "${more}" ]; then
+                          break
+                      fi
+                      commits="${commits}"$'\n'"${more}"
+                      page=$(( page + 1 ))
+                  done
+                  commits="$(printf '%s\n' "${commits}" | grep . | head -n "${limit}" || true)"
+                  checked="$(printf '%s\n' "${commits}" | grep -c . || true)"
                   touching=
                   for sha in ${commits}; do
                       # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
@@ -141,33 +155,46 @@ jobs:
                       fi
                   done
                   {
-                      echo "## Commits that change them"
+                      if [ -n "${files}" ]; then
+                          echo "## Commits that change them"
+                      else
+                          echo "## Commits that changed watched files"
+                      fi
                       echo
-                      echo '```text'
-                      printf '%s' "${touching}"
-                      echo '```'
+                      if [ -n "${touching}" ]; then
+                          if [ -z "${files}" ]; then
+                              echo "The listed files of the head do not show these changes:"
+                              echo "a later commit may have reverted them, or the compare view omitted the files."
+                              echo "The workflow and agent runs at these commits used the changed files: check them."
+                              echo
+                          fi
+                          echo '```text'
+                          printf '%s' "${touching}"
+                          echo '```'
+                      else
+                          echo "No checked commit changes a workflow or agent configuration file."
+                      fi
                       if [ "${total}" -gt "${checked}" ]; then
                           echo
                           echo "The PR has ${total} commits, and the job checked only the first ${checked}."
                           echo "Check the other commits by hand."
                       fi
                       echo
-                      if [ -n "${files}" ] || [ -n "${touching}" ]; then
+                      if [ -n "${files}" ]; then
                           echo "This PR's own workflow runs had access to the repository secrets,"
                           echo "and the agent runs on its branch used its agent configuration."
                           echo "Review the change. If nobody expected it, rotate the secrets."
                       else
-                          echo "The listed files and the checked commits change no workflow"
-                          echo "or agent configuration file."
-                          echo "Check the other files by hand before merging."
+                          echo "The listed files of the head change no workflow or agent configuration file."
+                          echo "Check the full diff before merging."
                       fi
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  if [ -n "${files}" ] || [ -n "${touching}" ]; then
+                  if [ -n "${files}" ]; then
                       echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes workflow or agent configuration files." \
                           "Review them before merging."
                   else
                       echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes ${file_count} or more files," \
-                          "and the compare view does not list them all." \
-                          "Check them for workflow or agent configuration changes before merging."
+                          "and the compare view may omit some of them." \
+                          "Check the full diff for workflow or agent configuration changes before merging."
                   fi
                   exit 1
