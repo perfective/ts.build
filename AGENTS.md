@@ -712,7 +712,10 @@ The maintainer must examine each of these changes.
 - Only a watched file in the list of the head makes a confirmed change.
   When none of the 300 listed files is watched, the job reports that the list may be incomplete.
   A checked commit that changed a watched file, for example an edit that a later commit reverted,
-  is listed on its own, so the maintainer can examine the runs at that commit.
+  is listed on its own, so the maintainer can check whether a workflow or agent run used that revision.
+  The job does not read the runs.
+- The commit API lists at most 3000 files of a commit.
+  The job lists each commit at that limit without a watched file, and asks the maintainer to check its full diff.
 - The job reads the first page of the compare view, which has the files.
   It adds the label before any other request, so a failed later page, a timeout, or a rate limit keeps the label.
   Then it reads only the commit pages that it needs, at most 250 commits,
