@@ -249,7 +249,8 @@ Release steps:
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
     - The `npm` job runs in the `npm` environment.
-      It only downloads the artifact, checks its name and version, rejects a `publishConfig`, and publishes it
+      It only downloads the artifact, checks its name and version, rejects a `publishConfig` and a top-level `tag`,
+      and publishes it
       with provenance through GitHub OIDC and `--ignore-scripts`.
       It does not check out or install the repository.
     - The job skips versions that are already on npm.
@@ -262,10 +263,24 @@ Release steps:
       Thus, when the version of the selected dist-tag is the same or newer, the job fails and does not publish.
       A stable version from `main` that is lower than `latest` also fails.
       The job compares the versions with the `semver` package that npm bundles.
-      The job reads the published versions and the dist-tags once, as JSON,
-      because `npm view <package> dist-tags.lts-v0.5` splits the tag on the dot.
-      When a request to npm or the comparison fails, the job fails too:
+      npm writes the dist-tag from a top-level `tag` in the manifest instead of `--tag`,
+      so the artifact must not have one.
+    - The job reads the versions and the dist-tags from the package document of the registry with `?write=true`,
+      which skips the registry cache.
+      It does not use `npm view`: `npm view` reads the `latest` version and prints nothing with exit code 0 when there
+      is none, and `dist-tags.lts-v0.5` splits the tag on the dot.
+      When the request fails, or the document has no versions or no dist-tags, the job fails:
       a registry error cannot look like a missing version.
+      When the comparison fails, the job fails too.
+    - After the publish, the job keeps the `publish` lock until the registry shows the version at its dist-tag,
+      for up to 40 minutes.
+      npm can accept a publish and show it only after its publish-time scan,
+      and the next publish must select its dist-tag from the state after this one.
+      When the wait times out, the job fails.
+      Do not approve another publish until npm shows the version, then rerun the job.
+    - A rerun of the job first waits up to 15 minutes for an earlier attempt's publish to appear.
+      When the version appears, the job skips the publish and writes the deprecation command.
+      The job has a 60-minute timeout.
     - After the publish, the job writes an `npm deprecate` command to the step summary.
       The command names each version below the highest supported version
       that `latest` and the `lts-*` dist-tags do not point to.
@@ -291,7 +306,10 @@ npm dist-tags:
   To end an LTS line, do these steps:
     1.  Read the version of its dist-tag with `npm view <package> dist-tags --json`.
     2.  Remove the dist-tag with `npm dist-tag rm <package> lts-<line>`.
-    3.  Deprecate that version with `npm deprecate '<package>@<version>' '<message>'`.
+    3.  Read the dist-tags again.
+        Two dist-tags can point to one version:
+        when `latest` or another `lts-*` dist-tag still points to the version, stop here.
+    4.  Otherwise, deprecate that version with `npm deprecate '<package>@<version>' '<message>'`.
         An earlier deprecation command does not name it, because it was supported then.
 
 ## Dependency maintenance
