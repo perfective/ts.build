@@ -1,7 +1,7 @@
 name: Workflow Change
 on:
     # `pull_request_target` runs this file from `main`, so a PR cannot change what this job does.
-    # The job never checks out or runs PR code: it only reads the PR's file and commit lists through the API.
+    # The job never checks out or runs PR code: it only reads the file and commit lists through the API.
     # Checking out the PR head in a `pull_request_target` job would run PR code with a write token.
     pull_request_target:
         types: [opened, reopened, synchronize]
@@ -52,9 +52,12 @@ jobs:
             issues: write # Create the label when it is missing
 
         steps:
-            # Only the PR number and the repository go into the script, through `env`.
+            # Only the PR number, the repository, and the base and head SHAs go into the script, through `env`.
             # The PR title, body, and branch name are never used.
             # Every API call runs outside `if`, so `set -e` fails the step on a 403, a rate limit, or a `jq` error.
+            # The job judges the head SHA of the event, not the current head of the PR:
+            # a later push that drops the watched change does not start a new job (the `paths` filter),
+            # so it must not make this job pass.
             - name: Label the PR and list the workflow and agent configuration changes
               working-directory: ${{ runner.temp }}
               env:
@@ -62,8 +65,13 @@ jobs:
                   GH_REPO: ${{ github.repository }}
                   REPO: ${{ github.repository }}
                   NUMBER: ${{ github.event.pull_request.number }}
+                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
               run: |
                   set -euo pipefail
+                  # The three-dot compare view diffs the head SHA with its merge base, as the PR's diff does.
+                  # Its pages list all the commits up to the head SHA, and the first page lists up to 300 files.
+                  compare="$(gh api --paginate --slurp "/repos/${REPO}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=100")"
                   # A rename keeps the old path in `previous_filename`: a move out of the directory counts too.
                   # Keep `watched_path` the same as the `paths` filter above.
                   watched='def watched_path: . as $p
@@ -72,16 +80,21 @@ jobs:
                           or (["AGENTS.md", "CLAUDE.md", ".mcp.json", "renovate.json", ".github/CODEOWNERS"]
                               | any(. == $p));
                       def watched: (.filename // "" | watched_path) or (.previous_filename // "" | watched_path);'
-                  files="$(gh api --paginate "/repos/${REPO}/pulls/${NUMBER}/files?per_page=100" \
-                      --jq "${watched}"' .[] | select(watched)
-                          | "\(.status) \(.filename)"
-                              + (if .previous_filename then " (from \(.previous_filename))" else "" end)')"
-                  if [ -z "${files}" ]; then
-                      echo "PR #${NUMBER} changes no workflow or agent configuration file."
+                  files="$(printf '%s' "${compare}" | jq -r "${watched}"' .[0].files // [] | .[] | select(watched)
+                      | "\(.status) \(.filename)"
+                          + (if .previous_filename then " (from \(.previous_filename))" else "" end)')"
+                  file_count="$(printf '%s' "${compare}" | jq '.[0].files // [] | length')"
+                  # The compare view lists at most 300 files, so a full list can hide a watched file: fail closed.
+                  truncated=
+                  if [ "${file_count}" -ge 300 ]; then
+                      truncated=1
+                  fi
+                  if [ -z "${files}" ] && [ -z "${truncated}" ]; then
+                      echo "PR #${NUMBER} at ${HEAD_SHA} changes no workflow or agent configuration file."
                       exit 0
                   fi
-                  total="$(gh api "/repos/${REPO}/pulls/${NUMBER}" --jq '.commits')"
-                  commits="$(gh api --paginate "/repos/${REPO}/pulls/${NUMBER}/commits?per_page=100" --jq '.[].sha')"
+                  total="$(printf '%s' "${compare}" | jq '.[0].total_commits')"
+                  commits="$(printf '%s' "${compare}" | jq -r '.[].commits[].sha')"
                   listed="$(printf '%s\n' "${commits}" | grep -c .)"
                   touching=
                   for sha in ${commits}; do
@@ -104,9 +117,16 @@ jobs:
                   {
                       echo "## Workflow and agent configuration files changed"
                       echo
+                      echo "Head: ${HEAD_SHA}"
+                      echo
                       echo '```text'
                       echo "${files}"
                       echo '```'
+                      if [ -n "${truncated}" ]; then
+                          echo
+                          echo "The compare view lists only the first ${file_count} files."
+                          echo "Check the other files by hand."
+                      fi
                       echo
                       echo "## Commits that change them"
                       echo
@@ -123,6 +143,6 @@ jobs:
                       echo "and the agent runs on its branch used its agent configuration."
                       echo "Review the change. If nobody expected it, rotate the secrets."
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  echo "::error::PR #${NUMBER} changes workflow or agent configuration files." \
+                  echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes workflow or agent configuration files." \
                       "Review them before merging."
                   exit 1
