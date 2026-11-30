@@ -262,6 +262,8 @@ Release steps:
       `npm publish --tag` always moves the dist-tag.
       Thus, when the version of the selected dist-tag is the same or newer, the job fails and does not publish.
       A stable version from `main` that is lower than `latest` also fails.
+      A lower stable version from `vX.Y.x` in the line of `latest` fails too:
+      `latest` already supports its line, so that version is not an LTS release.
       The job compares the versions with the `semver` package that npm bundles.
       npm writes the dist-tag from a top-level `tag` in the manifest instead of `--tag`,
       so the artifact must not have one.
@@ -278,10 +280,15 @@ Release steps:
       and the next publish must select its dist-tag from the state after this one.
       When the wait times out, the job fails.
       Do not approve another publish until npm shows the version, then rerun the job.
-    - A rerun of the job first waits up to 15 minutes for an earlier attempt's publish to appear.
+    - A rerun of the job first waits up to 5 minutes for an earlier attempt's publish to appear.
       When the version appears, the job skips the publish and writes the deprecation command.
+      The wait is short, because it holds the `publish` lock, also after an attempt that failed before the publish.
+      After a too-short wait, `npm publish` fails, because npm refuses a version that it already accepted.
       The job has a 60-minute timeout.
     - After the publish, the job writes an `npm deprecate` command to the step summary.
+      When the version starts a new line, the summary also names the newest version of the previous line.
+      It gives the `npm dist-tag add` command that starts the LTS line of that version,
+      a deprecation command without that version, and a deprecation command that ends the line.
       The command names each version below the highest supported version
       that `latest` and the `lts-*` dist-tags do not point to.
       It names exact versions, not a range,
@@ -303,6 +310,12 @@ npm dist-tags:
   From v1, only the newest minor of an LTS major gets backports.
 - Only the versions of `latest` and the `lts-*` dist-tags are supported, and the other versions are deprecated.
   No LTS lines are planned before v1.0.
+  To start an LTS line, give its dist-tag to the newest version of the line
+  with `npm dist-tag add '<package>@<version>' lts-<line>`.
+  Do it when a new line takes `latest`, before the deprecation command of that publish:
+  the job cannot add a dist-tag, and an earlier backport from `vX.Y.x` cannot start the line,
+  because the line was the line of `latest` then.
+  The step summary of that publish has both commands.
   To end an LTS line, do these steps:
     1.  Read the version of its dist-tag with `npm view <package> dist-tags --json`.
     2.  Remove the dist-tag with `npm dist-tag rm <package> lts-<line>`.

@@ -237,7 +237,7 @@ jobs:
         name: Publish NPM package
         needs: [verify, build]
         runs-on: ubuntu-latest
-        # The publish step can wait 15 minutes for an earlier attempt and 40 minutes for this publish.
+        # The publish step can wait 5 minutes for an earlier attempt and 40 minutes for this publish.
         timeout-minutes: 60
         environment: npm
         # One publish at a time for all tags, so two runs cannot read and move a dist-tag at the same time.
@@ -350,6 +350,21 @@ jobs:
                           sleep 30
                       done
                   }
+                  # The LTS dist-tag of the line of major $1 and minor $2.
+                  # At v0, a minor version change is a breaking change, so each minor is its own line.
+                  lts_tag() {
+                      if [ "$1" = 0 ]; then
+                          echo "lts-v0.$2"
+                      else
+                          echo "lts-v$1"
+                      fi
+                  }
+                  # The LTS dist-tag of the line of the stable version $1.
+                  lts_tag_of() {
+                      local major minor
+                      IFS=. read -r major minor _ <<<"$1"
+                      lts_tag "${major}" "${minor}"
+                  }
                   # Prints `true` when $1 is newer than $2. A missing module or an invalid version stops the job.
                   newer() {
                       node -e '
@@ -363,13 +378,18 @@ jobs:
                   meta="$(metadata)"
                   if [ "$(has_version)" != true ] && [ "${ATTEMPT}" != 1 ]; then
                       # An earlier attempt can have published the version while npm still scans it.
+                      # The wait is short, because it holds the `publish` lock also after an attempt that failed
+                      # before `npm publish`.
+                      # After a too-short wait, `npm publish` fails: npm refuses a version that it already accepted.
                       echo "::notice::Attempt ${ATTEMPT}:" \
-                          "waiting up to 15 minutes for an earlier publish of ${VERSION}."
-                      if ! wait_for '' 15; then
+                          "waiting up to 5 minutes for an earlier publish of ${VERSION}."
+                      if ! wait_for '' 5; then
                           meta="$(metadata)"
                       fi
                   fi
 
+                  # The `latest` version before this publish, when this publish starts a new line.
+                  previous=
                   if [ "$(has_version)" = true ]; then
                       echo "::notice::${NAME}@${VERSION} is already on npm."
                   else
@@ -384,14 +404,24 @@ jobs:
                           if [ "${is_newer}" = true ]; then
                               # The highest stable version, from `main` or from a `vX.Y.x` branch.
                               dist_tag=latest
+                              if [ -n "${latest}" ] \
+                                  && [ "$(lts_tag_of "${latest}")" != "$(lts_tag "${MAJOR}" "${MINOR}")" ]; then
+                                  previous="${latest}"
+                              fi
                           elif [ "${BRANCH}" = main ]; then
                               echo "::error::${VERSION} from main is lower than latest (${latest})."
                               exit 1
-                          elif [ "${MAJOR}" = 0 ]; then
-                              # At v0, a minor version change is a breaking change, so each minor is its own line.
-                              dist_tag="lts-v0.${MINOR}"
                           else
-                              dist_tag="lts-v${MAJOR}"
+                              dist_tag="$(lts_tag "${MAJOR}" "${MINOR}")"
+                              # `latest` already supports its own line, so a lower version of that line
+                              # is not an LTS release: its LTS dist-tag would keep it supported,
+                              # and a deprecation would list the newer versions of the line.
+                              if [ "${dist_tag}" = "$(lts_tag_of "${latest}")" ]; then
+                                  echo "::error::${VERSION} is in the line of latest (${latest})," \
+                                      "so it cannot get ${dist_tag}." \
+                                      "Only the newest minor of an LTS major gets backports, and v0 lines are minors."
+                                  exit 1
+                              fi
                           fi
                       fi
                       # `npm publish --tag` always moves the dist-tag, so a version that is not newer must not get it.
@@ -415,40 +445,67 @@ jobs:
                       fi
                   fi
 
-                  # Trusted publishing cannot run `npm deprecate`,
-                  # so the maintainer runs the command with their own login.
+                  # Trusted publishing cannot run `npm deprecate` or `npm dist-tag`,
+                  # so the maintainer runs the commands with their own login.
                   # Only the versions that `latest` and the `lts-*` dist-tags point to stay supported.
                   # The command names the exact versions of this state, not a range:
                   # a range such as `>1.3.2 <2.1.0` would also deprecate a 1.3.3
                   # that a later run publishes to `lts-v1`.
-                  # Each version below the highest supported version that no supported dist-tag points to.
+                  # Prints each version below the highest supported version that no supported dist-tag points to,
+                  # and that is not $1.
                   # Prereleases above it (for example, `next`) stay.
-                  unsupported="$(node -e '
-                      const semver = require(process.argv[1]);
-                      const meta = JSON.parse(process.argv[2]);
-                      const supported = new Set(Object.entries(meta["dist-tags"])
-                          .filter(([tag]) => tag === "latest" || tag.startsWith("lts-"))
-                          .map(([, version]) => version));
-                      if (supported.size === 0) {
-                          throw new Error("No latest or lts-* dist-tag.");
-                      }
-                      const highest = semver.rsort([...supported])[0];
-                      console.log(semver.sort(meta.versions)
-                          .filter(version => semver.lt(version, highest) && !supported.has(version))
-                          .join(" || "));
-                  ' "${semver}" "${meta}")"
-                  {
-                      echo "### Deprecate the unsupported versions"
-                      echo
-                      if [ -z "${unsupported}" ]; then
+                  unsupported() {
+                      node -e '
+                          const semver = require(process.argv[1]);
+                          const meta = JSON.parse(process.argv[2]);
+                          const supported = new Set(Object.entries(meta["dist-tags"])
+                              .filter(([tag]) => tag === "latest" || tag.startsWith("lts-"))
+                              .map(([, version]) => version));
+                          if (supported.size === 0) {
+                              throw new Error("No latest or lts-* dist-tag.");
+                          }
+                          if (process.argv[3] !== "") {
+                              supported.add(process.argv[3]);
+                          }
+                          const highest = semver.rsort([...supported])[0];
+                          console.log(semver.sort(meta.versions)
+                              .filter(version => semver.lt(version, highest) && !supported.has(version))
+                              .join(" || "));
+                      ' "${semver}" "${meta}" "$1"
+                  }
+                  deprecate_command() {
+                      if [ -z "$1" ]; then
                           echo "No version needs a deprecation."
                       else
-                          echo "Run this command with your npm login."
-                          echo "It names the versions that were unsupported after this run."
-                          echo
                           echo '```sh'
-                          echo "npm deprecate '${NAME}@${unsupported}' \\"
+                          echo "npm deprecate '${NAME}@$1' \\"
                           echo "    'Unsupported. Use ${NAME}@latest or an lts-* dist-tag.'"
                           echo '```'
                       fi
+                  }
+                  all="$(unsupported '')"
+                  {
+                      echo "### Deprecate the unsupported versions"
+                      echo
+                      echo "Run the commands with your npm login."
+                      echo "They name the versions that were unsupported after this run."
+                      echo
+                      if [ -n "${previous}" ]; then
+                          # A new line takes `latest`, and the previous line has no `lts-*` dist-tag yet.
+                          keep="$(unsupported "${previous}")"
+                          previous_tag="$(lts_tag_of "${previous}")"
+                          echo "${VERSION} starts a new line."
+                          echo "To keep the previous line as LTS, give ${previous} its dist-tag first,"
+                          echo "then deprecate the versions without ${previous}:"
+                          echo
+                          echo '```sh'
+                          echo "npm dist-tag add '${NAME}@${previous}' ${previous_tag}"
+                          echo '```'
+                          echo
+                          deprecate_command "${keep}"
+                          echo
+                          echo "To end the previous line, deprecate ${previous} too:"
+                          echo
+                      fi
+                      deprecate_command "${all}"
                   } >> "${GITHUB_STEP_SUMMARY}"
