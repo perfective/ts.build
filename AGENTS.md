@@ -532,11 +532,14 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   Thus, keep the token only as a secret of the `cursor-review` environment, which allows only `main`.
   The job uses `pull_request_target`, so it runs from `main`, and a workflow that a PR changes cannot read the token.
   The job never checks out or runs PR code.
-- The job fails when the token is missing or when Cursor does not acknowledge the request within 5 minutes.
-- The job accepts any `cursor[bot]` comment after the request as the acknowledgement.
-  Cursor's acknowledgement does not quote the request, has no reaction on it, and has no head SHA,
-  so a late answer for an earlier head can turn the check of the new head green.
+- The job fails when the token is missing or when Cursor does not acknowledge the request within 30 seconds.
+- Cursor's acknowledgement does not quote the request, has no reaction on it, and has no head SHA.
+  Thus, the job counts only a `cursor[bot]` comment created in the first 30 seconds after the request.
+  Cursor answers in 5 to 8 seconds, and its summary for an earlier head usually comes minutes later.
+  The check shows that Cursor answers the maintainer's requests, not that it accepted the request for this head.
   For the evidence, refer to [the Cursor review spec](specs/cursor-review.adoc).
+- The comment tells Cursor to start its summary with `Reviewed <SHA>.`.
+  No workflow checks this line yet.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.
