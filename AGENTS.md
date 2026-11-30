@@ -255,12 +255,17 @@ Release steps:
     - All `npm` jobs use one `publish` concurrency group with `queue: max`.
       Thus, only one publish runs at a time, and a waiting publish is not canceled.
       The `verify` and `build` jobs of different tags still run at the same time.
-    - Before the publish, the job reads the version of its dist-tag on npm.
+    - The `npm` job selects the dist-tag inside the `publish` group, from the branch and the dist-tags on npm
+      (refer to the dist-tags list below).
       `npm publish --tag` always moves the dist-tag.
-      Thus, when that version is the same or newer, the job fails and does not publish.
-      The maintainer then decides how to publish the version.
+      Thus, when the version of the selected dist-tag is the same or newer, the job fails and does not publish.
+      A stable version from `main` that is lower than `latest` also fails.
       The job compares the versions with the `semver` package that npm bundles.
-      When the request to npm or the comparison fails, the job fails too.
+      When a request to npm or the comparison fails, the job fails too.
+    - After the publish, the job writes an `npm deprecate` command to the step summary.
+      The command deprecates each version below or between the versions of `latest` and the `lts-*` dist-tags.
+      Trusted publishing cannot deprecate, so the maintainer runs the command with their own npm login.
+      Deprecated versions still install from lockfiles and exact pins, with a warning.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
       npm trusted publishing uses them.
 5.  The maintainer makes the GitHub Release manually.
@@ -268,8 +273,16 @@ Release steps:
 npm dist-tags:
 
 - Prereleases (`vX.Y.Z-<id>`, planned for approximately v1.0) use `next`.
-- Stable releases on `main` use `latest`.
-- Stable releases on `vX.Y.x` use `backport-X.Y` when the commit is not on `main`.
+- A stable version above the current `latest` uses `latest`, from `main` or from a `vX.Y.x` branch.
+- A lower stable version from `vX.Y.x` uses its LTS dist-tag:
+  `lts-v0.<minor>` while the package is at v0 (for example, `lts-v0.5`),
+  and `lts-v<major>` from v1 (for example, `lts-v1`).
+  At v0, a minor version change is a breaking change, so each minor is its own line.
+  From v1, only the newest minor of an LTS major gets backports.
+- Only the versions of `latest` and the `lts-*` dist-tags are supported, and the other versions are deprecated.
+  No LTS lines are planned before v1.0.
+  To end an LTS line, remove its dist-tag with `npm dist-tag rm <package> lts-<line>`
+  and run the deprecation command again.
 
 ## Dependency maintenance
 

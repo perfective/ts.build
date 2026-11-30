@@ -18,7 +18,9 @@ jobs:
             sha: ${{ steps.tag.outputs.sha }}
             name: ${{ steps.tag.outputs.name }}
             version: ${{ steps.tag.outputs.version }}
-            dist_tag: ${{ steps.tag.outputs.dist_tag }}
+            branch: ${{ steps.tag.outputs.branch }}
+            major: ${{ steps.tag.outputs.major }}
+            minor: ${{ steps.tag.outputs.minor }}
 
         steps:
             # The tag is checked through the GitHub API:
@@ -124,21 +126,16 @@ jobs:
                   fi
 
                   # Publish only commits that are on `main` or on the backport branch of this version.
-                  # The npm dist-tag `latest` is for a non-prerelease on `main` only.
-                  # A backport release uses `backport-X.Y`, which is not a semver range.
-                  dist_tag=
+                  # The `npm` job selects the dist-tag from the branch and the dist-tags on npm.
+                  on_branch=
                   for branch in main "${backport}"; do
                       status="$(gh api "repos/${REPO}/compare/${branch}...${sha}" --jq '.status' 2>/dev/null || true)"
                       if [ "${status}" = "identical" ] || [ "${status}" = "behind" ]; then
-                          if [ "${branch}" = main ]; then
-                              dist_tag=latest
-                          else
-                              dist_tag="backport-${major}.${minor}"
-                          fi
+                          on_branch="${branch}"
                           break
                       fi
                   done
-                  if [ -z "${dist_tag}" ]; then
+                  if [ -z "${on_branch}" ]; then
                       echo "::error::${TAG} points to ${sha}, which is not on main or ${backport}."
                       exit 1
                   fi
@@ -151,14 +148,13 @@ jobs:
                       exit 1
                   fi
 
-                  if [[ "${version}" == *-* ]]; then
-                      dist_tag=next
-                  fi
                   {
                       echo "sha=${sha}"
                       echo "name=${name}"
                       echo "version=${version}"
-                      echo "dist_tag=${dist_tag}"
+                      echo "branch=${on_branch}"
+                      echo "major=${major}"
+                      echo "minor=${minor}"
                   } >> "${GITHUB_OUTPUT}"
 
             # Fails before publishing when the changelog has no section for this version.
@@ -262,7 +258,9 @@ jobs:
               env:
                   NAME: ${{ needs.verify.outputs.name }}
                   VERSION: ${{ needs.verify.outputs.version }}
-                  DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+                  BRANCH: ${{ needs.verify.outputs.branch }}
+                  MAJOR: ${{ needs.verify.outputs.major }}
+                  MINOR: ${{ needs.verify.outputs.minor }}
               run: |
                   set -euo pipefail
                   if [ "$(jq -r '.name' dist/package.json)" != "${NAME}" ] \
@@ -281,22 +279,83 @@ jobs:
                       echo "::notice::${NAME}@${VERSION} is already on npm."
                       exit 0
                   fi
-                  # `npm publish --tag` always moves the dist-tag, so a version that is not newer must not get it.
-                  # The `publish` group runs one publish at a time, so the dist-tag cannot change after this check.
-                  # A failed request stops the job. An empty value means that the dist-tag does not exist yet.
-                  current="$(npm view "${NAME}" "dist-tags.${DIST_TAG}")"
-                  if [ -n "${current}" ]; then
-                      # The semver package that npm itself bundles: the job installs nothing.
-                      semver="$(npm root --global)/npm/node_modules/semver"
-                      # A missing module or an invalid version stops the job.
-                      newer="$(node -e '
+
+                  # The semver package that npm itself bundles: the job installs nothing.
+                  semver="$(npm root --global)/npm/node_modules/semver"
+                  # Prints `true` when $1 is newer than $2. A missing module or an invalid version stops the job.
+                  newer() {
+                      node -e '
                           const semver = require(process.argv[1]);
-                          console.log(semver.gt(process.argv[2], process.argv[3], { loose: false }));
-                      ' "${semver}" "${VERSION}" "${current}")"
-                      if [ "${newer}" != true ]; then
-                          echo "::error::The npm dist-tag ${DIST_TAG} is ${current}, which is not lower than ${VERSION}." \
-                              "The job does not publish ${VERSION}, so ${DIST_TAG} does not move backward."
+                          console.log(semver.gt(process.argv[2], process.argv[3]));
+                      ' "${semver}" "$1" "$2"
+                  }
+                  # Each `npm view` that fails stops the job. An empty value means that the dist-tag does not exist.
+                  # The `publish` group runs one publish at a time, so the dist-tags cannot change after these reads.
+                  if [[ "${VERSION}" == *-* ]]; then
+                      dist_tag=next
+                  else
+                      latest="$(npm view "${NAME}" dist-tags.latest)"
+                      is_newer=true
+                      if [ -n "${latest}" ]; then
+                          is_newer="$(newer "${VERSION}" "${latest}")"
+                      fi
+                      if [ "${is_newer}" = true ]; then
+                          # The highest stable version, from `main` or from a `vX.Y.x` branch.
+                          dist_tag=latest
+                      elif [ "${BRANCH}" = main ]; then
+                          echo "::error::${VERSION} from main is lower than latest (${latest})."
+                          exit 1
+                      elif [ "${MAJOR}" = 0 ]; then
+                          # At v0, a minor version change is a breaking change, so each minor is its own line.
+                          dist_tag="lts-v0.${MINOR}"
+                      else
+                          dist_tag="lts-v${MAJOR}"
+                      fi
+                  fi
+                  # `npm publish --tag` always moves the dist-tag, so a version that is not newer must not get it.
+                  current="$(npm view "${NAME}" "dist-tags.${dist_tag}")"
+                  if [ -n "${current}" ]; then
+                      is_newer="$(newer "${VERSION}" "${current}")"
+                      if [ "${is_newer}" != true ]; then
+                          echo "::error::The npm dist-tag ${dist_tag} is ${current}," \
+                              "which is not lower than ${VERSION}." \
+                              "The job does not publish ${VERSION}, so ${dist_tag} does not move backward."
                           exit 1
                       fi
                   fi
-                  npm publish --provenance --ignore-scripts --tag "${DIST_TAG}" ./dist
+                  echo "::notice::Publishing ${NAME}@${VERSION} with the dist-tag ${dist_tag}."
+                  npm publish --provenance --ignore-scripts --tag "${dist_tag}" ./dist
+
+            # Trusted publishing cannot run `npm deprecate`, so the maintainer runs the command with their own login.
+            # Only the versions that `latest` and the `lts-*` dist-tags point to stay supported.
+            - name: Write the deprecation command
+              working-directory: ${{ runner.temp }}
+              env:
+                  NAME: ${{ needs.verify.outputs.name }}
+              run: |
+                  set -euo pipefail
+                  semver="$(npm root --global)/npm/node_modules/semver"
+                  dist_tags="$(npm view "${NAME}" dist-tags --json)"
+                  range="$(node -e '
+                      const semver = require(process.argv[1]);
+                      const supported = Object.entries(JSON.parse(process.argv[2]))
+                          .filter(([tag]) => tag === "latest" || tag.startsWith("lts-"))
+                          .map(([, version]) => version);
+                      const versions = semver.sort([...new Set(supported)]);
+                      console.log(versions.map((version, i) => (i === 0 ? "" : `>${versions[i - 1]} `) + `<${version}`)
+                          .join(" || "));
+                  ' "${semver}" "${dist_tags}")"
+                  if [ -z "${range}" ]; then
+                      echo "::error::${NAME} has no latest or lts-* dist-tag."
+                      exit 1
+                  fi
+                  {
+                      echo "### Deprecate the unsupported versions"
+                      echo
+                      echo "Run this command with your npm login:"
+                      echo
+                      echo '```sh'
+                      echo "npm deprecate '${NAME}@${range}' \\"
+                      echo "    'Unsupported. Use ${NAME}@latest or an lts-* dist-tag.'"
+                      echo '```'
+                  } >> "${GITHUB_STEP_SUMMARY}"
