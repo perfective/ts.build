@@ -704,6 +704,11 @@ The maintainer must examine each of these changes.
 - The job uses `pull_request_target`, so it runs from `main`.
   It never checks out or runs PR code, and it uses no secrets.
   Keep it that way: a checkout of the PR head in this job runs PR code with a write token.
+- The job judges the head SHA of its event (`github.event.pull_request.head.sha`), not the current head of the PR.
+  It reads the files and the commits of the compare view between the base SHA of the event and that head SHA.
+  Thus, a later push that drops the change does not make a running job pass.
+  The compare view lists at most 300 files.
+  When it lists 300, the job fails and asks the maintainer to check the other files.
 - The job runs only when the PR's diff with its base changes a watched file.
   A later push that drops that change from the diff does not start the job, so the latest head has no red check.
   The `workflow-change` label stays, and it is the signal that remains.
