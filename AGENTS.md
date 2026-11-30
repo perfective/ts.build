@@ -720,8 +720,20 @@ It does not push to other PRs.
   The round marker is posted only when each finding has a reply or is in that comment,
   so a failed post leaves the head open for another run.
   It skips a reply that mentions `@claude` or `@cursoragent`.
+- The job counts only the commit that this run made.
+    - It takes the SHA from the result of the commit tool in the execution file of the Claude action.
+      The action writes that file in `RUNNER_TEMP` after Claude ends, and Claude edits only in the checkout.
+      A SHA in the text of Claude does not count.
+    - The commit counts only when it is the one commit of the run, the branch tip,
+      a direct child of the reviewed commit, verified by GitHub, and authored by `claude[bot]`.
+    - When the branch tip is not that commit, or the tip moved without a commit of the run,
+      the job resolves no threads, posts **NEEDS HUMAN** with the reason, adds `help wanted`, and fails.
+      It still posts the replies and the round marker.
+    - The check does not hold against code that the npm commands of Claude run:
+      that code can push a verified commit as `claude[bot]` or change the execution file.
+      For the planned split, refer to [ROADMAP.adoc](ROADMAP.adoc).
 - The job resolves a thread only when the last reply, which the workflow posted for Claude,
-  has the full SHA of the fix commit or of the reviewed commit, and does not have **NEEDS HUMAN**.
+  has the full SHA of the counted fix commit or of the reviewed commit, and does not have **NEEDS HUMAN**.
 
 #### Disagreements with a review
 
