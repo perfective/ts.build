@@ -52,6 +52,11 @@ install and build in a job without `id-token` and pass `node_modules`, the lockf
 or run the npm commands as another user.
 
 
+* Add a manual Publish workflow run that removes an `lts-*` dist-tag.
+It needs the *Allow npm dist-tag* option on the npm trusted-publisher configuration
+(the configuration must be deleted and created again) and npm 11.21.0 or later in the job.
+
+
 == Major changes
 
 To be discussed in detail after the technical debt is caught up.

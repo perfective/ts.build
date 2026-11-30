@@ -241,6 +241,7 @@ Release steps:
       Thus, a rerun of `verify` fails if the tag now points to a different commit.
       A rerun of only the failed `npm` job reuses `verify` and `build`, and publishes the artifact of the verified commit.
     - The tag commit must be on `main` or on `vX.Y.x`.
+      Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
       The version must have a changelog section.
     - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, and `npm run dist`.
@@ -248,10 +249,54 @@ Release steps:
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
     - The `npm` job runs in the `npm` environment.
-      It only downloads the artifact, checks its name and version, rejects a `publishConfig`, and publishes it
+      It only downloads the artifact, checks its name and version, rejects a `publishConfig` and a top-level `tag`,
+      and publishes it
       with provenance through GitHub OIDC and `--ignore-scripts`.
       It does not check out or install the repository.
     - The job skips versions that are already on npm.
+    - All `npm` jobs use one `publish` concurrency group with `queue: max`.
+      Thus, only one publish runs at a time, and a waiting publish is not canceled.
+      The `verify` and `build` jobs of different tags still run at the same time.
+    - The `npm` job selects the dist-tag inside the `publish` group, from the branch and the dist-tags on npm
+      (refer to the dist-tags list below).
+      `npm publish --tag` always moves the dist-tag.
+      Thus, when the version of the selected dist-tag is the same or newer, the job fails and does not publish.
+      A stable version from `main` that is lower than `latest` also fails.
+      A lower stable version from `vX.Y.x` in the line of `latest` fails too:
+      `latest` already supports its line, so that version is not an LTS release.
+      The job compares the versions with the `semver` package that npm bundles.
+      npm writes the dist-tag from a top-level `tag` in the manifest instead of `--tag`,
+      so the artifact must not have one.
+    - The job reads the versions and the dist-tags from the package document of the registry with `?write=true`,
+      which skips the registry cache.
+      It does not use `npm view`: `npm view` reads the `latest` version and prints nothing with exit code 0 when there
+      is none, and `dist-tags.lts-v0.5` splits the tag on the dot.
+      When the request fails, or the document has no versions or no dist-tags, the job fails:
+      a registry error cannot look like a missing version.
+      When the comparison fails, the job fails too.
+    - After the publish, the job keeps the `publish` lock until the registry shows the version at its dist-tag,
+      for up to 40 minutes.
+      npm can accept a publish and show it only after its publish-time scan,
+      and the next publish must select its dist-tag from the state after this one.
+      When the wait times out, the job fails.
+      Do not approve another publish until npm shows the version, then rerun the job.
+    - A rerun of the job first waits up to 5 minutes for an earlier attempt's publish to appear.
+      When the version appears, the job skips the publish and writes the deprecation command.
+      The wait is short, because it holds the `publish` lock, also after an attempt that failed before the publish.
+      After a too-short wait, `npm publish` fails, because npm refuses a version that it already accepted.
+      The job has a 60-minute timeout.
+    - After the publish, the job writes an `npm deprecate` command to the step summary.
+      When the version starts a new line, the summary also names the newest version of the previous line.
+      It gives the `npm dist-tag add` command that starts the LTS line of that version,
+      a deprecation command without that version, and a deprecation command that ends the line.
+      A rerun that finds the version on npm with `latest` writes the same commands
+      while the previous line has no `lts-*` dist-tag.
+      The command names each version below the highest supported version
+      that `latest` and the `lts-*` dist-tags do not point to.
+      It names exact versions, not a range,
+      so a version that a later run publishes to an `lts-*` dist-tag does not match it.
+      Trusted publishing cannot deprecate, so the maintainer runs the command with their own npm login.
+      Deprecated versions still install from lockfiles and exact pins, with a warning.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
       npm trusted publishing uses them.
 5.  The maintainer makes the GitHub Release manually.
@@ -259,8 +304,28 @@ Release steps:
 npm dist-tags:
 
 - Prereleases (`vX.Y.Z-<id>`, planned for approximately v1.0) use `next`.
-- Stable releases on `main` use `latest`.
-- Stable releases on `vX.Y.x` use `backport-X.Y` when the commit is not on `main`.
+- A stable version above the current `latest` uses `latest`, from `main` or from a `vX.Y.x` branch.
+- A lower stable version from `vX.Y.x` uses its LTS dist-tag:
+  `lts-v0.<minor>` while the package is at v0 (for example, `lts-v0.5`),
+  and `lts-v<major>` from v1 (for example, `lts-v1`).
+  At v0, a minor version change is a breaking change, so each minor is its own line.
+  From v1, only the newest minor of an LTS major gets backports.
+- Only the versions of `latest` and the `lts-*` dist-tags are supported, and the other versions are deprecated.
+  No LTS lines are planned before v1.0.
+  To start an LTS line, give its dist-tag to the newest version of the line
+  with `npm dist-tag add '<package>@<version>' lts-<line>`.
+  Do it when a new line takes `latest`, before the deprecation command of that publish:
+  the job cannot add a dist-tag, and an earlier backport from `vX.Y.x` cannot start the line,
+  because the line was the line of `latest` then.
+  The step summary of that publish has both commands.
+  To end an LTS line, do these steps:
+    1.  Read the version of its dist-tag with `npm view <package> dist-tags --json`.
+    2.  Remove the dist-tag with `npm dist-tag rm <package> lts-<line>`.
+    3.  Read the dist-tags again.
+        Two dist-tags can point to one version:
+        when `latest` or another `lts-*` dist-tag still points to the version, stop here.
+    4.  Otherwise, deprecate that version with `npm deprecate '<package>@<version>' '<message>'`.
+        An earlier deprecation command does not name it, because it was supported then.
 
 ## Dependency maintenance
 
@@ -750,6 +815,7 @@ The maintainer must examine each of these changes.
 - Cursor Review uses its own `cursor-review-<number>` group, and a newer head cancels the waiting request.
 - The route job of Cursor Fix uses `cursor-fix-route-<number>`.
   Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.
+- The `npm` job of Publish uses one `publish` group for all tags, with `queue: max`.
 - Issue Queue uses one `issue-queue` group for all queues, with `queue: max`.
   A job that waits sees the labels that the job before it added.
 
