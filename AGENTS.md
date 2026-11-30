@@ -697,6 +697,12 @@ It does not push to other PRs.
     - Cursor reviewed the current head of the PR.
       If the PR has a newer head, Cursor reviews that head, and the job does nothing.
     - The reviewed head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
+      A thread waits when its newest trusted comment has **NEEDS HUMAN**.
+      A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
+      or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
+      The job skips the comments of other authors:
+      their **NEEDS HUMAN** does not stop a fix, and their later comment does not open a thread that waits.
+      A maintainer reply after a **NEEDS HUMAN** reply of Claude opens the thread again for the next round.
     - On a Renovate PR, Dependency Review on that head did not push a new commit.
       The job waits up to 30 minutes for Dependency Review on that head.
       When the review is still waiting for the `claude-<number>` lock after that, the fix or report job waits behind it,
@@ -708,6 +714,9 @@ It does not push to other PRs.
   It reports the remaining findings as **NEEDS HUMAN** and adds `help wanted`.
 - Each round adds a `cursor-fix-round` marker comment, and a report adds a `cursor-fix-report` marker.
   The markers count the rounds, and they stop a second run for the same head.
+  Only a marker in a comment from `github-actions[bot]` counts.
+  The job matches the full login and the `Bot` type, so a user account with the base name `github-actions` does not.
+  Thus, an ordinary comment with a marker cannot use the round budget or stop a fix.
   The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
   a second Cursor summary on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
@@ -715,6 +724,8 @@ It does not push to other PRs.
   Claude writes its replies to `cursor-replies.json` in the checkout.
   A step after Claude posts each reply as `github-actions[bot]`, only on a thread of a saved finding,
   and adds `help wanted` when a reply has **NEEDS HUMAN**.
+  Each reply in the file has a `trusted` flag, with the rule above.
+  Claude treats the other replies as untrusted input.
   Claude can change the findings file, so the later steps take the finding IDs from the output of the save step.
   A finding without a posted reply goes into a **NEEDS HUMAN** comment.
   The round marker is posted only when each finding has a reply or is in that comment,
@@ -732,7 +743,7 @@ It does not push to other PRs.
     - The check does not hold against code that the npm commands of Claude run:
       that code can push a verified commit as `claude[bot]` or change the execution file.
       For the planned split, refer to [ROADMAP.adoc](ROADMAP.adoc).
-- The job resolves a thread only when the last reply, which the workflow posted for Claude,
+- The job resolves a thread only when the last reply, which the workflow posted for Claude as the `github-actions` bot,
   has the full SHA of the counted fix commit or of the reviewed commit, and does not have **NEEDS HUMAN**.
 
 #### Disagreements with a review
