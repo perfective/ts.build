@@ -539,7 +539,10 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   The check shows that Cursor answers the maintainer's requests, not that it accepted the request for this head.
   For the evidence, refer to [the Cursor review spec](specs/cursor-review.adoc).
 - The comment tells Cursor to start its summary with `Reviewed <SHA>.`.
-  No workflow checks this line yet.
+  The wait step never counts a comment with this line for another head.
+  No workflow requires the line yet.
+- A rerun uses the time of the same request.
+  When Cursor answered after the window, delete the request comment and rerun the job, or push a new head.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
 - A head that `cursor[bot]` pushed is skipped.
   Thus, a review that pushes a commit cannot start a chain of reviews.

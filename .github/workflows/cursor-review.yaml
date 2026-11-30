@@ -106,27 +106,42 @@ jobs:
             # after the request counts. Cursor posts its summary for an earlier head minutes after that request,
             # so a late summary does not turn the check of this head green.
             # `created_at` does not change when Cursor edits its answer into the result.
+            # A comment that starts with "Reviewed <SHA>." for another head never counts.
             - name: Wait for Cursor to acknowledge the request
               working-directory: ${{ runner.temp }}
               env:
                   GH_TOKEN: ${{ github.token }}
                   REPO: ${{ github.repository }}
                   NUMBER: ${{ github.event.pull_request.number }}
+                  SHA: ${{ github.event.pull_request.head.sha }}
                   SINCE: ${{ steps.post.outputs.since }}
                   WINDOW: 30
               run: |
                   set -euo pipefail
-                  for _ in $(seq 1 9); do
-                      answered="$(gh api --paginate "/repos/${REPO}/issues/${NUMBER}/comments?per_page=100" \
-                          | jq -rs --arg since "${SINCE}" --argjson window "${WINDOW}" \
-                              '[.[][] | select(.user.login == "cursor[bot]")
+                  # The delays, in seconds after the request, of the Cursor comments that can answer it.
+                  delays() {
+                      gh api --paginate "/repos/${REPO}/issues/${NUMBER}/comments?per_page=100" \
+                          | jq -cs --arg sha "${SHA}" --arg since "${SINCE}" '
+                              def named: first((.body // "")
+                                  | capture("^[*_`\\s]*Reviewed[*_`\\s]+(?<sha>[0-9a-f]{7,40})\\b") | .sha) // null;
+                              [.[][] | select(.user.login == "cursor[bot]")
+                                  | select(named as $named | $named == null or ($sha | startswith($named)))
                                   | (.created_at | fromdate) - ($since | fromdate)
-                                  | select(. >= 0 and . <= $window)] | length')"
-                      if [ "${answered}" -gt 0 ]; then
+                                  | select(. >= 0)] | sort'
+                  }
+                  for _ in $(seq 1 9); do
+                      if delays | jq -e --argjson window "${WINDOW}" 'any(.[]; . <= $window)' > /dev/null; then
                           echo "Cursor acknowledged the review request."
                           exit 0
                       fi
                       sleep 5
                   done
-                  echo "::error::Cursor did not acknowledge the review request within ${WINDOW} seconds."
+                  late="$(delays | jq -r '.[0] // ""')"
+                  if [ -n "${late}" ]; then
+                      echo "::error::No Cursor answer within ${WINDOW} seconds." \
+                          "The first Cursor comment after the request came after ${late} seconds." \
+                          "A rerun uses the same request: to request again, delete the request comment and rerun."
+                  else
+                      echo "::error::Cursor did not acknowledge the review request within ${WINDOW} seconds."
+                  fi
                   exit 1

@@ -363,6 +363,13 @@ To test the read access, run `GH_TOKEN=<token> gh api repos/<owner>/<repo>/issue
 |Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
 
+|"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
+|Compare the times of the request and of Cursor's answer on the PR.
+If Cursor answered the request late, Cursor was slow, and the account is not the cause.
+If the comment is a summary for an earlier head, Cursor ignored the request: check the account as in the row above.
+A rerun uses the same request time, so it fails again.
+To request again, delete the request comment and rerun the job, or push a new head.
+
 |No "Request the Cursor review" check
 |The PR is from a fork, `cursor[bot]` pushed the head, or the workflow is not on `main` yet.
 
@@ -442,6 +449,10 @@ and it fails after about 45 seconds.
   except on #63, where two requests came 26 seconds apart.
 * `created_at` does not change when Cursor edits the acknowledgement into its result.
 
+A comment that starts with "Reviewed <SHA>." for another head never counts,
+also with Markdown emphasis or code around the SHA, and also with a short SHA.
+A comment without this line counts by its time only.
+
 The check stays a test that Cursor answers requests from the maintainer's account,
 not a proof that Cursor accepted the request for this head.
 A comment for an earlier head still counts when Cursor creates it in the 30 seconds after the new request:
@@ -450,7 +461,8 @@ an acknowledgement for a request that came a few seconds earlier, or a summary t
 ==== The SHA in the summary
 
 The request tells Cursor to start its summary with "Reviewed <SHA>.".
-The workflow does not check this line.
+The wait step only uses this line to exclude a comment for another head.
+No step requires it.
 When Cursor writes it reliably, a later check can match the result to the head (refer to <<open-items>>).
 
 
