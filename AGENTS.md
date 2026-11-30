@@ -542,6 +542,8 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   The wait step never counts a comment with this line for another head.
   No workflow requires the line yet.
 - A rerun uses the time of the same request.
+  When Cursor answered within the window, rerun the job and keep the request comment:
+  a new request starts a second Cursor review.
   When Cursor answered after the window, delete the request comment and rerun the job, or push a new head.
 - Fork PRs are skipped, so they do not use the maintainer's Cursor usage.
 - A head that `cursor[bot]` pushed is skipped.

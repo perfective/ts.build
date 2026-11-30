@@ -360,12 +360,15 @@ To test the read access, run `GH_TOKEN=<token> gh api repos/<owner>/<repo>/issue
 |The token expired or was revoked. Make a new token, and replace the secret.
 
 |"Cursor did not acknowledge the review request within 30 seconds."
-|First, open the PR timeline: Cursor can answer after the last read of the job, about 45 seconds after the request.
-If Cursor answered the request late, Cursor was slow, and the account is not the cause.
+|First, open the PR timeline: an answer can become visible after the last read of the job,
+about 45 seconds after the request.
+If Cursor answered within 30 seconds of the request, rerun the job, and keep the request comment:
+the rerun uses the same request time, so it counts that answer.
+Do not delete the request comment in this case, because a new request starts a second Cursor review.
+If Cursor answered later, Cursor was slow, and the account is not the cause.
+A rerun fails again: delete the request comment and rerun the job, or push a new head.
 If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
 that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
-A rerun uses the same request time, so it fails again.
-To request again, delete the request comment and rerun the job, or push a new head.
 
 |"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
 |Open the PR timeline, and compare the times of the request and of Cursor's answer.
