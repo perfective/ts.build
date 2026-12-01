@@ -95,10 +95,12 @@ jobs:
                   # or "No findings on `<short SHA>`." Cursor writes the SHA only sometimes, and in other forms.
                   # A SHA ends before a character that is not a letter or a digit, as in Cursor Review.
                   # A word of hex letters without a digit (for example, "defaced") is not a SHA.
+                  # A number after `-` is a GitHub ID in a link (`#issuecomment-<id>` on #84 and #104,
+                  # `#pullrequestreview-<id>` on #78), not a SHA.
                   # The comment is untrusted text: only these SHAs are read from it.
                   named="$(gh api "/repos/${REPO}/issues/comments/${COMMENT_ID}" | jq -r '
                       first((.body // "") | split("\n")[] | select(test("\\S"))) // ""
-                      | [scan("(?<![0-9A-Za-z])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
+                      | [scan("(?<![0-9A-Za-z-])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
                           | ascii_downcase | select(test("[0-9]"))]
                       | unique | .[]')"
                   # A result that names a SHA is for that commit, and it must be the head.
@@ -132,21 +134,26 @@ jobs:
                           | jq -Rn '[inputs | select(length > 0) | fromdateiso8601] | max // 0')"
                       idle=$(($(date -u +%s) - last))
                   }
+                  # The last sample comes after the last sleep, so the decision uses a fresh idle time.
                   quiet=180
-                  for _ in $(seq 1 40); do
+                  for attempt in $(seq 1 41); do
                       cursor_idle
                       [ "${idle}" -ge "${quiet}" ] && break
-                      sleep 30
+                      if [ "${attempt}" -lt 41 ]; then
+                          sleep 30
+                      fi
                   done
                   [ "${idle}" -ge "${quiet}" ] \
                       || none "Cursor is still active on PR #${PR}. Its next result starts a new run."
 
-                  # Read the head again after the wait: a push during the wait starts a new Cursor review.
+                  # Read the head again after the wait. A push during the wait starts a new Cursor review,
+                  # and its result starts a new run: this run stops, also for a result without a SHA,
+                  # because the review of the new head can still be in progress.
                   pull="$(gh api "/repos/${REPO}/pulls/${PR}")"
                   [ "$(jq -r '.state' <<< "${pull}")" = "open" ] || none "PR #${PR} is not open."
-                  sha="$(jq -r '.head.sha' <<< "${pull}")"
-                  for_head "${sha}" \
-                      || none "The Cursor result is for $(head -n 1 <<< "${named}"), but the head is now ${sha}."
+                  current="$(jq -r '.head.sha' <<< "${pull}")"
+                  [ "${current}" = "${sha}" ] \
+                      || none "The head moved to ${current} during the wait. Its Cursor result starts a new run."
 
                   comments="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
                       | jq -s 'add // []')"
@@ -183,6 +190,9 @@ jobs:
                   # Open Cursor findings on the reviewed head, without the ones that wait for a maintainer.
                   # A finding is on the head when the commit of its Cursor review (`originalCommit`,
                   # the `commit_id` of the review) is the head. GitHub sets that commit, so it is the reliable link.
+                  # Cursor sometimes posts its summary as a review comment ("Reviewed <SHA>." and "No findings."
+                  # on #106 `e8174f4` and `d57aca8`). Such a summary thread is not a finding.
+                  # The findings step uses the same rule.
                   # A thread waits when its newest trusted comment has NEEDS HUMAN.
                   # A trusted comment is a reply that this workflow posted for Claude (the `github-actions` bot;
                   # GraphQL gives its login without `[bot]`) or a comment from a human maintainer.
@@ -212,10 +222,16 @@ jobs:
                               }
                           }
                       }' | jq --arg sha "${sha}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
+                          # "No findings ..." first, or "Reviewed <SHA>." and then "No findings ...".
+                          def summary: [(.body // "") | split("\n")[] | sub("^[\\s*_`>]+"; "") | select(length > 0)]
+                              | ((.[0] // "") | test("^No findings"; "i"))
+                              or (((.[0] // "") | test("^Reviewed\\b"; "i"))
+                                  and ((.[1] // "") | test("^No findings"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")
-                          | select(.comments.nodes[0].originalCommit.oid == $sha)]')"
+                          | select(.comments.nodes[0].originalCommit.oid == $sha)
+                          | select(.comments.nodes[0] | summary | not)]')"
                   for id in $(jq -r '.[] | select(.comments.pageInfo.hasNextPage) | .id' <<< "${threads}"); do
                       gh api graphql --paginate -F id="${id}" -f query='
                           query($id: ID!, $endCursor: String) {
@@ -410,10 +426,16 @@ jobs:
                               }
                           }
                       }' | jq --arg sha "${SHA}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
+                          # The same rule as in `route`: a Cursor summary in a review comment is not a finding.
+                          def summary: [(.body // "") | split("\n")[] | sub("^[\\s*_`>]+"; "") | select(length > 0)]
+                              | ((.[0] // "") | test("^No findings"; "i"))
+                              or (((.[0] // "") | test("^Reviewed\\b"; "i"))
+                                  and ((.[1] // "") | test("^No findings"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")
-                          | select(.comments.nodes[0].originalCommit.oid == $sha)]')"
+                          | select(.comments.nodes[0].originalCommit.oid == $sha)
+                          | select(.comments.nodes[0] | summary | not)]')"
                   for id in $(jq -r '.[] | select(.comments.pageInfo.hasNextPage) | .id' <<< "${threads}"); do
                       gh api graphql --paginate -F id="${id}" -f query='
                           query($id: ID!, $endCursor: String) {

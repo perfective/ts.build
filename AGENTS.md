@@ -705,14 +705,16 @@ It does not push to other PRs.
   When Cursor is still active after that, the job does nothing: the next Cursor result starts a new run.
 - The job acts only when these conditions are true:
     - The Cursor result is for the current head of the PR.
-      The job reads the head after the wait.
       When the first line of the result names a SHA (for example, `Reviewed <SHA>.`), the SHA must be the head.
+      A number after `-`, for example in `#issuecomment-<id>`, is not a SHA.
       Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
-      If the PR has a newer head, Cursor reviews that head, and the job does nothing.
+    - The head did not change during the wait.
+      If the PR has a newer head, Cursor reviews that head, its result starts a new run, and the job does nothing.
     - The head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
       A thread is on the head when the commit of its Cursor review (`commit_id`) is the head.
       GitHub sets that commit, so it is the reliable link from a finding to the head.
-      Cursor submits a review only when it has findings.
+      A thread that is a Cursor summary ("No findings …", or "Reviewed <SHA>." and then "No findings …")
+      is not a finding: Cursor sometimes posts its summary as a review comment.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.

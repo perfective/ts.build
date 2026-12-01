@@ -526,8 +526,15 @@ The data is from 87 requests on #57 to #115, with times from the request comment
   The newest request marker then named `0f6d0b9`, so the earlier check accepted that summary for `0f6d0b9`.
 * The commit of a Cursor review (`commit_id`, and `originalCommit` of its review comments) is always the reviewed head,
   because GitHub sets it.
-  But Cursor submits a review only when it has findings, and only when the review API accepts its token
+  But Cursor usually submits a review only when it has findings, and only when the review API accepts its token
   (refer to <<acknowledgement>>).
+* Cursor sometimes posts its summary as a review comment:
+  on #106, the threads on `e8174f4` and `d57aca8` start with "Reviewed <SHA>." and then "No findings.".
+  These threads are not findings.
+* A first line can have a GitHub ID in a link, which looks like a SHA:
+  `#issuecomment-<id>` on #84 and #104, and `#pullrequestreview-<id>` on #78.
+  In the first lines of the Cursor results on #57 to #115, each hex word that is not a commit of the PR
+  comes after `-` in such a link.
 
 Thus, Cursor Fix does these steps:
 
@@ -537,15 +544,19 @@ Thus, Cursor Fix does these steps:
   The edit is the final summary of Cursor, also when Cursor posts no summary comment.
   Both run the workflow file of `main`.
   A `pull_request_review` trigger is not necessary, and it would run the workflow file of the PR.
-. It reads the SHAs in the first line of the result: hex words of 7 to 40 characters with at least one digit.
+. It reads the SHAs in the first line of the result: hex words of 7 to 40 characters with at least one digit,
+  not after `-`.
   When the result names SHAs and none of them is the head, the result is for another head, and the run does nothing.
 . It waits until Cursor has been quiet on the PR (no comment, edit, review, or review comment) for 3 minutes,
   for up to 20 minutes.
+  It takes a last sample after the last pause, so the decision uses a current idle time.
   When Cursor is still active after that, the run does nothing, and the next Cursor result starts a new run.
-. It reads the head again and repeats the SHA check.
-. It fixes only the open Cursor threads whose review commit is the head.
+. It reads the head again.
+  When the head changed during the wait, the run does nothing, also for a result without a SHA:
+  the review of the new head can still be in progress, and its own result starts a new run.
+. It fixes only the open Cursor threads whose review commit is the head, without Cursor summary threads.
   A result without a SHA passes the SHA check, and the review commit links its findings to the head.
-  A head without findings has no Cursor review, so there is nothing to fix.
+  A head without findings usually has no Cursor review, so there is nothing to fix.
 
 The round marker stops a second fix for the same head.
 A Cursor review comment that comes more than 3 minutes after the previous Cursor activity,
@@ -560,7 +571,7 @@ after the round marker, waits for the maintainer or for the next head.
   A finding that Claude disputes is **NEEDS HUMAN**, and the thread stays open for the maintainer.
 * **Status of the head.** A commit status on the head can show that Cursor reviewed it.
   Cursor Fix matches a result to the head (refer to <<result-of-the-head>>),
-  but a head without findings has no review, and its result can have no SHA.
+  but a head without findings usually has no review, and its result can have no SHA.
 * **Repeated findings.** Tell Cursor not to repeat a finding from a resolved thread
   or a finding that the maintainer declined, unless the new head changes that code.
 * **Repository settings** in `ts.build`:
