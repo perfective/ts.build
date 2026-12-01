@@ -733,6 +733,8 @@ It does not push to other PRs.
   The round marker is posted only when each finding has a reply or is in that comment,
   so a failed post leaves the head open for another run.
   It skips a reply that mentions `@claude` or `@cursoragent`.
+  When the step that saves the findings fails, Claude does not run and the job posts no round marker,
+  so a rerun can fix the head.
 - The job counts only the commit that this run made.
     - It takes the SHA from the result of the commit tool in the execution file of the Claude action.
       The action writes that file in `RUNNER_TEMP` after Claude ends, and Claude edits only in the checkout.

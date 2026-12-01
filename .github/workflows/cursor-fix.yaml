@@ -651,8 +651,12 @@ jobs:
             # Post the replies that Claude wrote, only on the threads of the saved findings.
             # The IDs come from the output of the save step: Claude can rewrite the findings file.
             # A reply with **NEEDS HUMAN** adds the `help wanted` label.
+            # When the save step failed, Claude did not see the findings, and the empty IDs would account for none:
+            # the step does not run, so the round marker is not posted, and a rerun can fix this head.
             - name: Post Claude's replies
-              if: ${{ !cancelled() && steps.head.outputs.current == 'true' }}
+              if: >-
+                  ${{ !cancelled() && steps.head.outputs.current == 'true'
+                  && steps.findings.outcome == 'success' }}
               id: replies
               working-directory: ${{ runner.temp }}
               env:
