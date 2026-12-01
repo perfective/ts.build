@@ -57,7 +57,6 @@ jobs:
                   OWNER: ${{ github.repository_owner }}
                   NAME: ${{ github.event.repository.name }}
                   PR: ${{ github.event.issue.number }}
-                  COMMENT_ID: ${{ github.event.comment.id }}
               run: |
                   set -euo pipefail
                   none() {
@@ -65,10 +64,6 @@ jobs:
                       echo "action=none" >> "${GITHUB_OUTPUT}"
                       exit 0
                   }
-                  if ! [[ "${COMMENT_ID}" =~ ^[0-9]+$ ]]; then
-                      echo "Unexpected comment ID: ${COMMENT_ID}" >&2
-                      exit 1
-                  fi
                   pull="$(gh api "/repos/${REPO}/pulls/${PR}")"
                   state="$(jq -r '.state' <<< "${pull}")"
                   author="$(jq -r '.user.login' <<< "${pull}")"
@@ -91,18 +86,23 @@ jobs:
                       none "PR #${PR} is not a Renovate PR or a Claude issue PR."
                   fi
 
-                  # The commits that the Cursor result names in its first line, for example "Reviewed <SHA>."
-                  # or "No findings on `<short SHA>`." Cursor writes the SHA only sometimes, and in other forms.
-                  # A SHA ends before a character that is not a letter or a digit, as in Cursor Review.
-                  # A word of hex letters without a digit (for example, "defaced") is not a SHA.
-                  # A number after `-` is a GitHub ID in a link (`#issuecomment-<id>` on #84 and #104,
-                  # `#pullrequestreview-<id>` on #78), not a SHA.
+                  # The commits that the Cursor result names in its first line.
+                  # Cursor writes the SHA only sometimes, and in different forms.
+                  # Only an explicit commit reference counts: a SHA in backticks ("No findings on `<SHA>`.",
+                  # "Head `<SHA>` needs changes"), or after "Reviewed" or "Reviewed head" ("Reviewed <SHA>.").
+                  # These two forms have every SHA in the first lines of the Cursor results on #54 to #115.
+                  # Other numbers in prose are not SHAs, for example GitHub IDs in links
+                  # (`#issuecomment-<id>` on #84 and #104, `/actions/runs/<id>` on #55).
+                  # A word of hex letters without a digit is not a SHA either.
+                  # The text is the body in the event, the edit that the `if` above checked,
+                  # not the current body: another user can edit the comment while this run waits in the queue.
                   # The comment is untrusted text: only these SHAs are read from it.
-                  named="$(gh api "/repos/${REPO}/issues/comments/${COMMENT_ID}" | jq -r '
-                      first((.body // "") | split("\n")[] | select(test("\\S"))) // ""
-                      | [scan("(?<![0-9A-Za-z-])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
+                  named="$(jq -r '
+                      first((.comment.body // "") | split("\n")[] | select(test("\\S"))) // ""
+                      | [(scan("`([0-9a-fA-F]{7,40})`"),
+                          scan("Reviewed[*_\\s]+(?:head[*_\\s]+)?([0-9a-fA-F]{7,40})(?![0-9A-Za-z])"; "i"))[]
                           | ascii_downcase | select(test("[0-9]"))]
-                      | unique | .[]')"
+                      | unique | .[]' "${GITHUB_EVENT_PATH}")"
                   # A result that names a SHA is for that commit, and it must be the head.
                   # A result without a SHA can be for any head: the findings are matched on the review commit below.
                   for_head() {
@@ -119,7 +119,8 @@ jobs:
                   # Cursor posts the review comments of one head over minutes (up to 3 minutes apart on #106),
                   # and a summary comment can come before them (#106 and #115).
                   # Thus, wait until Cursor has been quiet on the PR for 3 minutes, so the fix sees all the findings.
-                  # When Cursor is still active after 20 minutes, its next result starts a new run.
+                  # When Cursor is still active after 20 minutes, the job fails, so the maintainer sees the skip
+                  # and can rerun it: a review comment does not start this workflow, so it alone gives no retry.
                   # `idle` is the seconds since the last Cursor comment, edit, review, or review comment on the PR.
                   # A failed read stops the job: it is not the same as no activity.
                   cursor_idle() {
@@ -143,8 +144,11 @@ jobs:
                           sleep 30
                       fi
                   done
-                  [ "${idle}" -ge "${quiet}" ] \
-                      || none "Cursor is still active on PR #${PR}. Its next result starts a new run."
+                  if [ "${idle}" -lt "${quiet}" ]; then
+                      echo "::error::Cursor is still active on PR #${PR} after 20 minutes." \
+                          "Rerun this job when Cursor is done, or check the open Cursor threads."
+                      exit 1
+                  fi
 
                   # Read the head again after the wait. A push during the wait starts a new Cursor review,
                   # and its result starts a new run: this run stops, also for a result without a SHA,
@@ -222,11 +226,17 @@ jobs:
                               }
                           }
                       }' | jq --arg sha "${sha}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
-                          # "No findings ..." first, or "Reviewed <SHA>." and then "No findings ...".
-                          def summary: [(.body // "") | split("\n")[] | sub("^[\\s*_`>]+"; "") | select(length > 0)]
-                              | ((.[0] // "") | test("^No findings"; "i"))
-                              or (((.[0] // "") | test("^Reviewed\\b"; "i"))
-                                  and ((.[1] // "") | test("^No findings"; "i")));
+                          # A summary is a complete verdict line, without Markdown:
+                          # "No findings." or "No findings on <SHA>.",
+                          # after an optional "Reviewed <SHA>." on that line or the line before.
+                          # A finding that only starts with "No findings" ("No findings are emitted when ...") stays.
+                          def summary: [(.body // "") | split("\n")[] | gsub("[*_`>]"; "") | gsub("^\\s+|\\s+$"; "")
+                                  | select(length > 0)]
+                              | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
+                              | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
+                              | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))
+                              or (((.[0] // "") | test("^" + $reviewed + "$"; "i"))
+                                  and ((.[1] // "") | test("^" + $verdict + "$"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")
@@ -427,10 +437,13 @@ jobs:
                           }
                       }' | jq --arg sha "${SHA}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
                           # The same rule as in `route`: a Cursor summary in a review comment is not a finding.
-                          def summary: [(.body // "") | split("\n")[] | sub("^[\\s*_`>]+"; "") | select(length > 0)]
-                              | ((.[0] // "") | test("^No findings"; "i"))
-                              or (((.[0] // "") | test("^Reviewed\\b"; "i"))
-                                  and ((.[1] // "") | test("^No findings"; "i")));
+                          def summary: [(.body // "") | split("\n")[] | gsub("[*_`>]"; "") | gsub("^\\s+|\\s+$"; "")
+                                  | select(length > 0)]
+                              | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
+                              | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
+                              | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))
+                              or (((.[0] // "") | test("^" + $reviewed + "$"; "i"))
+                                  and ((.[1] // "") | test("^" + $verdict + "$"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")

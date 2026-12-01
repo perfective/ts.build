@@ -702,19 +702,24 @@ It does not push to other PRs.
   those events run the workflow file of the PR (refer to [Workflows](#workflows)).
 - Cursor posts the review comments of one head over minutes, and a summary comment can come before them.
   Thus, the job first waits until Cursor has been quiet on the PR for 3 minutes, for up to 20 minutes.
-  When Cursor is still active after that, the job does nothing: the next Cursor result starts a new run.
+  When Cursor is still active after that, the job fails, so the maintainer can rerun it:
+  a review comment does not start the workflow, so nothing else retries the fix.
 - The job acts only when these conditions are true:
     - The Cursor result is for the current head of the PR.
-      When the first line of the result names a SHA (for example, `Reviewed <SHA>.`), the SHA must be the head.
-      A number after `-`, for example in `#issuecomment-<id>`, is not a SHA.
+      When the first line of the result names a SHA, the SHA must be the head.
+      Only an explicit commit reference counts: a SHA in backticks, or after "Reviewed" or "Reviewed head".
+      Other numbers in prose, for example GitHub IDs in links, are not SHAs.
+      The job reads the text from the event, not the current comment, so a later edit by another user cannot change it.
       Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
     - The head did not change during the wait.
       If the PR has a newer head, Cursor reviews that head, its result starts a new run, and the job does nothing.
     - The head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
       A thread is on the head when the commit of its Cursor review (`commit_id`) is the head.
       GitHub sets that commit, so it is the reliable link from a finding to the head.
-      A thread that is a Cursor summary ("No findings …", or "Reviewed <SHA>." and then "No findings …")
-      is not a finding: Cursor sometimes posts its summary as a review comment.
+      A thread that is a Cursor summary is not a finding: Cursor sometimes posts its summary as a review comment.
+      A summary has a complete verdict line, "No findings." or "No findings on <SHA>.",
+      after an optional "Reviewed <SHA>." on that line or the line before.
+      A finding that only starts with the words "No findings" stays a finding.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
