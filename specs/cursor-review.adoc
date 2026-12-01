@@ -524,6 +524,12 @@ The data is from 87 requests on #57 to #115, with times from the request comment
 * A late result for an earlier head can come after the request for a new head:
   on #107, the summary for `b956def` came after the request for `0f6d0b9`.
   The newest request marker then named `0f6d0b9`, so the earlier check accepted that summary for `0f6d0b9`.
+  Also, Cursor edited the acknowledgement for `25a60b0` (created at 06:45:52) into its result at 06:58:44,
+  after the request for `0f6d0b9` at 06:52:56.
+  A late result can have no SHA: on #107, the result for `34b0b3f` was the edit of its acknowledgement
+  ("A rerun that finds the version …"), 101 seconds before the next commit, `b079360`.
+* Cursor creates its acknowledgement about 6 seconds after the request, and an edit does not change `created_at`.
+  Thus, the creation time of a result comes after the request of its head.
 * The commit of a Cursor review (`commit_id`, and `originalCommit` of its review comments) is always the reviewed head,
   because GitHub sets it.
   But Cursor usually submits a review only when it has findings, and only when the review API accepts its token
@@ -567,14 +573,25 @@ Thus, Cursor Fix does these steps:
   It reads the body from the event, which the sender check covers, not the current comment:
   another user can edit the comment while the run waits in the queue.
   When the result names a SHA that is not the head, the result is for another head, and the run does nothing.
+. It checks that the result was created after the first Cursor Review request for the head:
+  the `cursor-review: <SHA>` marker in a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
+  The head is the head when the run starts, not when the event came:
+  each head gets two runs (the summary comment and the edit), they wait in one queue,
+  so the second run can start after the next push.
+  A result created before the request for the head is for an older head, also without a SHA, and the run does nothing.
+  Without a request for the head, the run does nothing.
+  On #107, this check rejects each result created before the request for `b079360`,
+  and accepts the two results for `b079360`.
 . It waits until Cursor has been quiet on the PR (no comment, edit, review, or review comment) for 3 minutes,
   for up to 20 minutes.
-  It takes a last sample after the last pause, so the decision uses a current idle time.
-  When Cursor is still active after that, the run fails, so the maintainer sees it and can rerun it:
-  a review comment does not start the workflow, so a skipped result would have no other retry.
-. It reads the head again.
-  When the head changed during the wait, the run does nothing, also for a result without a SHA:
+  It reads the head after each sample.
+  When the head changes, the run does nothing at once, also for a result without a SHA:
   the review of the new head can still be in progress, and its own result starts a new run.
+  Thus, the activity of the review of a new head does not keep the run waiting or make it fail.
+  It takes a last sample after the last pause, so the decision uses a current idle time and head.
+  When Cursor is still active on the same head after 20 minutes, the run fails,
+  so the maintainer sees it and can rerun it:
+  a review comment does not start the workflow, so a skipped result would have no other retry.
 . It fixes only the open Cursor threads whose review commit is the head, without Cursor summary threads.
   A result without a SHA passes the SHA check, and the review commit links its findings to the head.
   A head without findings usually has no Cursor review, so there is nothing to fix.

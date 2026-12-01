@@ -702,7 +702,8 @@ It does not push to other PRs.
   those events run the workflow file of the PR (refer to [Workflows](#workflows)).
 - Cursor posts the review comments of one head over minutes, and a summary comment can come before them.
   Thus, the job first waits until Cursor has been quiet on the PR for 3 minutes, for up to 20 minutes.
-  When Cursor is still active after that, the job fails, so the maintainer can rerun it:
+  It reads the head after each sample, and it stops as soon as the head changes.
+  When Cursor is still active after 20 minutes on the same head, the job fails, so the maintainer can rerun it:
   a review comment does not start the workflow, so nothing else retries the fix.
 - The job acts only when these conditions are true:
     - The Cursor result is for the current head of the PR.
@@ -717,6 +718,13 @@ It does not push to other PRs.
       "Unreviewed" is not "reviewed", and other hex words, for example GitHub IDs in links, are not SHAs.
       The job reads the text from the event, not the current comment, so a later edit by another user cannot change it.
       Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
+    - The Cursor result was created after the first Cursor Review request for the head
+      (the `cursor-review` marker in a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`).
+      The job takes the head when the run starts, and a run that waited in the queue can start after a push.
+      A late result for an older head can have no SHA.
+      Cursor creates the acknowledgement a few seconds after its request, and an edit does not change `created_at`.
+      Thus, a result created before the request for the head is for an older head, and the job does nothing.
+      Without a request for the head, the job does nothing too.
     - The head did not change during the wait.
       If the PR has a newer head, Cursor reviews that head, its result starts a new run, and the job does nothing.
     - The head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).

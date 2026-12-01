@@ -131,6 +131,29 @@ jobs:
                       none "The Cursor result is for ${named}, but the head is ${sha}."
                   fi
 
+                  # A result for the head comes after the Cursor Review request for the head.
+                  # `sha` is the head when this run starts, not when the event came:
+                  # a run that waited in the route queue can start after a push.
+                  # A result for an older head can also come after the next request, and it can have no SHA:
+                  # on #107, Cursor edited the acknowledgement for `25a60b0` after the request for `0f6d0b9`.
+                  # Cursor creates the acknowledgement about 6 seconds after its request,
+                  # and an edit does not change `created_at`.
+                  # Thus, a result that was created before the first request for the head is for an older head.
+                  # Only a request from a human maintainer counts:
+                  # Cursor Review posts it with the maintainer's token, and another author's marker does not count.
+                  # Without a request for the head, Cursor did not review it on this request, and the run does nothing.
+                  requested="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
+                      | jq -rs --arg marker "<!-- cursor-review: ${sha} -->" '[.[][]
+                          | select(.user.type == "User")
+                          | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+                          | select(.body // "" | contains($marker))
+                          | .created_at | fromdateiso8601] | min // ""')"
+                  [ -n "${requested}" ] \
+                      || none "No Cursor Review request for ${sha}. The Cursor result is for another head."
+                  created="$(jq -r '.comment.created_at | fromdateiso8601' "${GITHUB_EVENT_PATH}")"
+                  [ "${created}" -ge "${requested}" ] \
+                      || none "The Cursor result came before the request for ${sha}. It is for an older head."
+
                   # Cursor posts the review comments of one head over minutes (up to 3 minutes apart on #106),
                   # and a summary comment can come before them (#106 and #115).
                   # Thus, wait until Cursor has been quiet on the PR for 3 minutes, so the fix sees all the findings.
@@ -150,29 +173,31 @@ jobs:
                           | jq -Rn '[inputs | select(length > 0) | fromdateiso8601] | max // 0')"
                       idle=$(($(date -u +%s) - last))
                   }
+                  # Read the head after each sample. A push during the wait starts a new Cursor review,
+                  # and its result starts a new run: this run stops at once, also for a result without a SHA,
+                  # because the review of the new head can still be in progress.
+                  # The activity of that review does not keep this run waiting, and it does not make it fail.
+                  # The head is read after the idle time, so the decision uses a head that is not older than that time.
                   # The last sample comes after the last sleep, so the decision uses a fresh idle time.
                   quiet=180
                   for attempt in $(seq 1 41); do
                       cursor_idle
+                      pull="$(gh api "/repos/${REPO}/pulls/${PR}")"
+                      [ "$(jq -r '.state' <<< "${pull}")" = "open" ] || none "PR #${PR} is not open."
+                      current="$(jq -r '.head.sha' <<< "${pull}")"
+                      [ "${current}" = "${sha}" ] \
+                          || none "The head moved to ${current} during the wait. Its Cursor result starts a new run."
                       [ "${idle}" -ge "${quiet}" ] && break
                       if [ "${attempt}" -lt 41 ]; then
                           sleep 30
                       fi
                   done
                   if [ "${idle}" -lt "${quiet}" ]; then
-                      echo "::error::Cursor is still active on PR #${PR} after 20 minutes." \
+                      echo "::error::Cursor is still active on PR #${PR} after 20 minutes," \
+                          "and the head is still ${sha}." \
                           "Rerun this job when Cursor is done, or check the open Cursor threads."
                       exit 1
                   fi
-
-                  # Read the head again after the wait. A push during the wait starts a new Cursor review,
-                  # and its result starts a new run: this run stops, also for a result without a SHA,
-                  # because the review of the new head can still be in progress.
-                  pull="$(gh api "/repos/${REPO}/pulls/${PR}")"
-                  [ "$(jq -r '.state' <<< "${pull}")" = "open" ] || none "PR #${PR} is not open."
-                  current="$(jq -r '.head.sha' <<< "${pull}")"
-                  [ "${current}" = "${sha}" ] \
-                      || none "The head moved to ${current} during the wait. Its Cursor result starts a new run."
 
                   comments="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
                       | jq -s 'add // []')"
