@@ -707,10 +707,12 @@ It does not push to other PRs.
 - The job acts only when these conditions are true:
     - The Cursor result is for the current head of the PR.
       When the first line of the result names a SHA, the SHA must be the head.
-      Only the first explicit commit reference counts: a SHA after "Reviewed" or "Reviewed head",
-      a SHA in backticks after "on", "head", or "of", or a SHA in backticks at the start of the line.
+      Only an explicit commit reference counts.
+      A SHA after "Reviewed" or "Reviewed head" wins anywhere in the line.
+      Otherwise, the first SHA in backticks after "on", "head", or "of", or at the start of the line, counts,
+      and in these forms a number of more than 8 digits is a GitHub ID, for example a run ID.
       A later SHA in the line names another commit, for example a comparison.
-      Other hex words, for example GitHub IDs in links or a run ID in backticks, are not SHAs.
+      Other hex words, for example GitHub IDs in links, are not SHAs.
       The job reads the text from the event, not the current comment, so a later edit by another user cannot change it.
       Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
     - The head did not change during the wait.
@@ -721,7 +723,8 @@ It does not push to other PRs.
       A thread that is a Cursor summary is not a finding: Cursor sometimes posts its summary as a review comment.
       A summary has a complete verdict line, "No findings." or "No findings on <SHA>.",
       after an optional "Reviewed <SHA>." on that line or the line before.
-      A finding that only starts with the words "No findings", or that quotes "> No findings.", stays a finding.
+      A finding that only starts with the words "No findings", or that quotes "> No findings."
+      or shows it in a code block, stays a finding.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.

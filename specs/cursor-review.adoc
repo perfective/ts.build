@@ -532,8 +532,8 @@ The data is from 87 requests on #57 to #115, with times from the request comment
   on #106, the threads on `e8174f4` and `d57aca8` start with "Reviewed <SHA>." and then "No findings.".
   These threads are not findings.
   A finding can start with the same words ("No findings are emitted when …"),
-  or quote the output ("> No findings."),
-  so only a complete verdict line outside a quote marks a summary.
+  or quote the output ("> No findings." or a code block),
+  so only a complete verdict line outside a quote or a code block marks a summary.
 * A first line can have a GitHub ID in a link, which looks like a SHA:
   `#issuecomment-<id>` on #84 and #104, `#pullrequestreview-<id>` on #78, and `/actions/runs/<id>` on #55.
 * A first line can name more than one commit:
@@ -554,9 +554,11 @@ Thus, Cursor Fix does these steps:
   The edit is the final summary of Cursor, also when Cursor posts no summary comment.
   Both run the workflow file of `main`.
   A `pull_request_review` trigger is not necessary, and it would run the workflow file of the PR.
-. It reads the first explicit commit reference in the first line of the result, in one of the forms above:
+. It reads one explicit commit reference in the first line of the result, in one of the forms above:
   a hex word of 7 to 40 characters, also one of only letters.
-  A number of more than 8 digits is a GitHub ID: Cursor abbreviates a SHA to 7 or 8 characters.
+  The first SHA after "Reviewed" or "Reviewed head" wins anywhere in the line, also a number.
+  Otherwise, the first SHA of the other forms counts,
+  and in those forms a number of more than 8 digits is a GitHub ID: Cursor abbreviates a SHA to 7 or 8 characters.
   It reads the body from the event, which the sender check covers, not the current comment:
   another user can edit the comment while the run waits in the queue.
   When the result names a SHA that is not the head, the result is for another head, and the run does nothing.
