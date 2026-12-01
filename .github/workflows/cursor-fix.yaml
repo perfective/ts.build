@@ -19,9 +19,12 @@ jobs:
         name: Decide whether Claude fixes the findings
         # The "Taking a look!" acknowledgement comes first, before the review. It is not a result.
         # Its edit into the result has the new body, so it passes.
+        # The sender must be Cursor too: on `edited`, `comment.user` is the author, and `sender` is the editor.
+        # The Claude action skips an edit by another user (`isModeration`), so that edit must not reach the fix job.
         if: >-
             github.event.issue.pull_request
             && github.event.comment.user.login == 'cursor[bot]'
+            && github.event.sender.login == 'cursor[bot]'
             && !startsWith(github.event.comment.body, 'Taking a look')
         concurrency:
             group: cursor-fix-route-${{ github.event.issue.number }}

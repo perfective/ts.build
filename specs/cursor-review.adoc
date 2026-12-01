@@ -532,6 +532,8 @@ The data is from 87 requests on #57 to #115, with times from the request comment
 Thus, Cursor Fix does these steps:
 
 . It starts on `issue_comment` `created` and `edited` from `cursor[bot]`, except "Taking a look!".
+  The sender of the event must also be `cursor[bot]`:
+  the pinned Claude action skips the edit of a comment by another user (`isModeration`).
   The edit is the final summary of Cursor, also when Cursor posts no summary comment.
   Both run the workflow file of `main`.
   A `pull_request_review` trigger is not necessary, and it would run the workflow file of the PR.

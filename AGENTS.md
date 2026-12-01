@@ -695,6 +695,8 @@ It does not push to other PRs.
   a summary comment (`issue_comment: created`),
   or the edit of the "Taking a look!" acknowledgement into Cursor's final summary (`issue_comment: edited`).
   Cursor edits the acknowledgement once, also when it posts no summary comment.
+  The author of the comment and the sender of the event must both be `cursor[bot]`:
+  the Claude action skips the edit of a comment by another user.
   It uses `issue_comment`, so it runs from `main`, and a PR cannot change it or read `CLAUDE_CODE_OAUTH_TOKEN`.
   Do not start it from `pull_request_review` or `pull_request_review_comment`:
   those events run the workflow file of the PR (refer to [Workflows](#workflows)).
