@@ -224,7 +224,8 @@ Release steps:
     - Claude opens the PR if necessary.
       If the PR exists, Claude adds a comment to it.
     - The job fails when the Claude step did not run or did not succeed, also when the Publish PR is open.
-      The action reports success when Claude did not run, and sets its `conclusion` output only when Claude ran.
+      The action reports success when Claude did not run,
+      and it sets its `conclusion` output only when Claude ran and succeeded.
       Thus, a skipped follow-up does not pass on the PR of an earlier run.
       The job also fails when no Publish PR is open after the run.
       In these cases, it posts the retry comment on the issue or the PR of the request.
