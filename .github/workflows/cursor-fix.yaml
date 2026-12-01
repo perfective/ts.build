@@ -89,28 +89,41 @@ jobs:
                   # The commit that the Cursor result names in its first line.
                   # Cursor writes the SHA only sometimes, and in different forms.
                   # Only an explicit commit reference counts, in this order:
-                  # 1. The first SHA after "Reviewed" or "Reviewed head", with or without backticks
-                  #    ("Reviewed <SHA>."), anywhere in the line. It names the reviewed commit, so it always wins.
-                  # 2. Otherwise, the first SHA in backticks after "on", "head", or "of"
-                  #    ("No findings on `<SHA>`.", "Head `<SHA>` needs", "Security review of `<SHA>`"),
-                  #    or in backticks at the start of the line ("`<SHA>` has one problem").
-                  #    In these forms, a number of more than 8 digits is a GitHub ID, for example a run ID,
+                  # 1. "Reviewed <SHA>." or "Reviewed head <SHA>" at the start of the line,
+                  #    with or without backticks: the form that the review request asks for. It always wins.
+                  # 2. Otherwise, the first of these forms in the line:
+                  #    - the whole word "reviewed" before a SHA ("Based on `<A>`, reviewed <B>.");
+                  #    - "head" before a SHA in backticks ("Head `<SHA>` needs", "on the later head `<SHA>`");
+                  #    - "finding", "note", or "change" (or their plurals) and "on" before a SHA in backticks
+                  #      ("No findings on `<SHA>`.", "Two notes on `<SHA>`.");
+                  #    - "review of" before a SHA in backticks ("Security review of `<SHA>`");
+                  #    - a SHA in backticks at the start of the line ("`<SHA>` has one problem").
+                  #    In the last form only, a number of more than 8 digits is a GitHub ID, for example a run ID,
                   #    and the next candidate counts: Cursor abbreviates a SHA to 7 or 8 characters.
-                  # These forms have every SHA in the first lines of the Cursor results on #54 to #115.
+                  # These forms have every SHA in the first lines of the Cursor results on #54 to #115,
+                  # and every "Reviewed" there is at the start of the line.
                   # A later SHA is another commit, for example
-                  # "Two notes on `<A>`. The inline comments are on the later head `<B>`." on #80.
-                  # Other hex words in prose are not SHAs, for example GitHub IDs in links
-                  # (`#issuecomment-<id>` on #84 and #104, `/actions/runs/<id>` on #55).
-                  # A SHA can be only hex letters, or only digits after "Reviewed".
+                  # "Two notes on `<A>`. The inline comments are on the later head `<B>`." on #80,
+                  # or "Two findings on `<A>`. Previously reviewed <B>."
+                  # "Unreviewed" is not "reviewed", and other hex words in prose are not SHAs, for example
+                  # GitHub IDs in links (`#issuecomment-<id>` on #84 and #104, `/actions/runs/<id>` on #55).
+                  # A SHA can be only hex letters, or only digits.
                   # The text is the body in the event, the edit that the `if` above checked,
                   # not the current body: another user can edit the comment while this run waits in the queue.
                   # The comment is untrusted text: only this SHA is read from it.
                   named="$(jq -r '
-                      first((.comment.body // "") | split("\n")[] | select(test("\\S"))) // ""
-                      | [match("Reviewed[*_\\s]+(?:head[*_\\s]+)?`?([0-9a-f]{7,40})(?![0-9a-z])"; "gi")
+                      "([0-9a-f]{7,40})" as $hex
+                      | first((.comment.body // "") | split("\n")[] | select(test("\\S"))) // ""
+                      | [match("^[#*_\\s]*Reviewed[*_\\s]+(?:head[*_\\s]+)?`?" + $hex + "(?![0-9a-z])"; "i")
                               | .captures[0].string]
-                          + [match("^[#*_\\s]*`([0-9a-f]{7,40})`|\\b(?:on|head|of)[*_\\s]+`([0-9a-f]{7,40})`"; "gi")
-                              | first(.captures[] | .string | strings) | select(test("^[0-9]{9,}$") | not)]
+                          + [match("\\breviewed[*_\\s]+(?:head[*_\\s]+)?`?(?<reviewed>[0-9a-f]{7,40})(?![0-9a-z])"
+                                  + "|\\bhead[*_\\s]+`(?<head>[0-9a-f]{7,40})`"
+                                  + "|\\b(?:findings?|notes?|changes?)[*_\\s]+on[*_\\s]+`(?<on>[0-9a-f]{7,40})`"
+                                  + "|\\breview[*_\\s]+of[*_\\s]+`(?<of>[0-9a-f]{7,40})`"
+                                  + "|^[#*_\\s]*`(?<start>[0-9a-f]{7,40})`"; "gi")
+                              | first(.captures[] | select(.string != null))
+                              | select(.name != "start" or (.string | test("^[0-9]{9,}$") | not))
+                              | .string]
                       | first(.[]) // "" | ascii_downcase' "${GITHUB_EVENT_PATH}")"
                   # A result that names a SHA is for that commit, and it must be the head.
                   # A result without a SHA can be for any head: the findings are matched on the review commit below.
@@ -235,8 +248,9 @@ jobs:
                           # A quoted verdict ("> No findings.") is output that a finding quotes, so it stays too.
                           # The lines are counted before the marks are removed: a code fence stays a line,
                           # so a fenced sample ("```", "No findings.", "```") is not the first verdict line.
-                          def summary: [(.body // "") | split("\n")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)
-                                  | gsub("[*_`]"; "")]
+                          # A line indented by 4 spaces or a tab is an indented code block, never a verdict.
+                          def summary: [(.body // "") | split("\n")[] | select(test("\\S"))
+                                  | if test("^( {4}|\\t)") then "" else gsub("^\\s+|\\s+$"; "") | gsub("[*_`]"; "") end]
                               | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
                               | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
                               | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))
@@ -442,8 +456,8 @@ jobs:
                           }
                       }' | jq --arg sha "${SHA}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
                           # The same rule as in `route`: a Cursor summary in a review comment is not a finding.
-                          def summary: [(.body // "") | split("\n")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)
-                                  | gsub("[*_`]"; "")]
+                          def summary: [(.body // "") | split("\n")[] | select(test("\\S"))
+                                  | if test("^( {4}|\\t)") then "" else gsub("^\\s+|\\s+$"; "") | gsub("[*_`]"; "") end]
                               | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
                               | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
                               | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))

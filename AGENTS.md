@@ -708,11 +708,13 @@ It does not push to other PRs.
     - The Cursor result is for the current head of the PR.
       When the first line of the result names a SHA, the SHA must be the head.
       Only an explicit commit reference counts.
-      A SHA after "Reviewed" or "Reviewed head" wins anywhere in the line.
-      Otherwise, the first SHA in backticks after "on", "head", or "of", or at the start of the line, counts,
-      and in these forms a number of more than 8 digits is a GitHub ID, for example a run ID.
-      A later SHA in the line names another commit, for example a comparison.
-      Other hex words, for example GitHub IDs in links, are not SHAs.
+      "Reviewed <SHA>" at the start of the line, the form that the request asks for, always wins.
+      Otherwise, the first of these forms in the line counts: the whole word "reviewed" before a SHA,
+      "head" before a SHA in backticks, "findings on", "notes on", or "changes on" before a SHA in backticks,
+      "review of" before a SHA in backticks, or a SHA in backticks at the start of the line.
+      In the last form, a number of more than 8 digits is a GitHub ID, for example a run ID.
+      A later SHA in the line names another commit, for example a comparison or an earlier review.
+      "Unreviewed" is not "reviewed", and other hex words, for example GitHub IDs in links, are not SHAs.
       The job reads the text from the event, not the current comment, so a later edit by another user cannot change it.
       Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
     - The head did not change during the wait.
@@ -724,7 +726,7 @@ It does not push to other PRs.
       A summary has a complete verdict line, "No findings." or "No findings on <SHA>.",
       after an optional "Reviewed <SHA>." on that line or the line before.
       A finding that only starts with the words "No findings", or that quotes "> No findings."
-      or shows it in a code block, stays a finding.
+      or shows it in a fenced or indented code block, stays a finding.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
