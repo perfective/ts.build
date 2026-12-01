@@ -527,6 +527,13 @@ and Cursor Fix uses the file name `dependency-review.yaml`.
 | [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `node-versions` | string  | `["22.x","24.x","26.x"]` |
 | [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `run-tests`     | boolean | `false`                  |
 
+[`reusable-cursor-review.yaml`](.github/workflows/reusable-cursor-review.yaml)
+and [`reusable-workflow-change.yaml`](.github/workflows/reusable-workflow-change.yaml) have no inputs.
+`reusable-cursor-review.yaml` declares the secret `CURSOR_REVIEW_TOKEN` with `required: true`.
+The caller repository keeps the `cursor-review` environment and that secret.
+The caller passes the secret by name.
+`reusable-workflow-change.yaml` has no secrets.
+
 `node-versions` is a JSON array.
 The matrix reads it with `fromJSON`.
 When `run-tests` is `true`, the job runs `npm run test:build` after `npm run lint:build`.
@@ -536,7 +543,9 @@ so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run test
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
 A `./` call uses the file from the commit of the caller,
-so a PR runs its own copy, as a `pull_request` workflow does now.
+so a `pull_request` workflow runs its own copy.
+A `pull_request_target` caller runs from the base branch,
+and its `./` call uses the reusable file from that same commit.
 Renovate does not extract a `./` call.
 It is a local reference.
 
@@ -579,7 +588,7 @@ A reusable job can only reduce them.
 The caller passes each secret by name.
 The reusable workflow declares it under `on.workflow_call.secrets` with `required: true`.
 Do not use `secrets: inherit`:
-it would give `CLAUDE_CODE_OAUTH_TOKEN` to CI and Workflow Change.
+it would give `CLAUDE_CODE_OAUTH_TOKEN` to CI, Cursor Review, and Workflow Change.
 
 `environment` stays on the job in the reusable workflow.
 The caller job cannot set it, and it passes the environment secret by name.
@@ -590,6 +599,10 @@ A caller has no `pull_request_review` or `pull_request_review_comment` trigger.
 
 A caller has no concurrency group that a reusable job also uses.
 The CI caller sets no concurrency group.
+The Cursor Review caller sets no concurrency group.
+The reusable job keeps `cursor-review-<number>`.
+The Workflow Change caller sets no concurrency group.
+The reusable job keeps `workflow-change-<number>`.
 
 A change to a reusable file affects a consumer only after the consumer updates its pin.
 Workflow Change flags that update in the consumer.
@@ -723,7 +736,12 @@ The job needs the Claude GitHub App and `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ### Cursor Review
 
-[Cursor Review](.github/workflows/cursor-review.yaml) requests a Cursor review of each new head of a PR
+[Cursor Review](.github/workflows/cursor-review.yaml) calls
+[reusable-cursor-review.yaml](.github/workflows/reusable-cursor-review.yaml).
+The caller passes `CURSOR_REVIEW_TOKEN` by name.
+The reusable job keeps `environment: cursor-review` and the `cursor-review-<number>` concurrency group.
+The check is `request / Request the Cursor review`.
+It requests a Cursor review of each new head of a PR
 from a branch in this repository, drafts included.
 For the design, the security model, and the setup steps, refer to [the Cursor review spec](specs/cursor-review.adoc).
 
@@ -947,10 +965,15 @@ When an agent writes an issue with work for more than one PR, it does these step
 
 ### Workflow Change
 
-[Workflow Change](.github/workflows/workflow-change.yaml) runs on PRs that change the workflows,
-the agent configuration, or the code owners:
+[Workflow Change](.github/workflows/workflow-change.yaml) calls
+[reusable-workflow-change.yaml](.github/workflows/reusable-workflow-change.yaml).
+The caller has no `paths` filter.
+It runs on each pull request.
+The check is `flag / Flag workflow changes`.
+`watched_path` in the reusable workflow is the only list of watched paths:
 `.github/workflows/**`, `.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
 `renovate.json`, and `.github/CODEOWNERS`.
+The job passes when the head changes none of them.
 A PR from a branch in this repository runs its own version of its workflows, with the repository secrets.
 The agent configuration on a PR branch also changes what the agents do:
 
@@ -971,9 +994,9 @@ The Claude App can change it, because the file is not under `.github/workflows/`
 
 The maintainer must examine each of these changes.
 
-- The job labels the PR `workflow-change` and fails.
+- When the head changes a watched file, the job labels the PR `workflow-change` and fails.
   The step summary lists the changed files and the commits that change them.
-- Keep the `paths` filter and the `watched_path` list of the step the same.
+- `watched_path` in `reusable-workflow-change.yaml` is the only list of watched paths.
 - If nobody expected the change, rotate `CLAUDE_CODE_OAUTH_TOKEN` and the other repository secrets.
 - The job uses `pull_request_target`, so it runs from `main`.
   It never checks out or runs PR code, and it uses no secrets.
@@ -994,12 +1017,12 @@ The maintainer must examine each of these changes.
   It adds the label before any other request, so a failed later page, a timeout, or a rate limit keeps the label.
   Then it reads only the commit pages that it needs, at most 250 commits,
   and it reports how many commits remain for a manual check.
-- The job runs only when the PR's diff with its base changes a watched file.
-  A later push that drops that change from the diff does not start the job, so the latest head has no red check.
-  The `workflow-change` label stays, and it is the signal that remains.
+- The job runs on each push.
+  A head that changes no watched file passes.
+  A later push that drops a watched change gets a passing run, and the `workflow-change` label stays.
 - The check does not turn green after the maintainer examines the change.
-- Do not make `Flag workflow changes` a required check.
-  It always fails on a watched change, and a required check that is filtered by path stays pending on other PRs.
+- Do not make `flag / Flag workflow changes` a required check.
+  It fails on a watched change, so a required check would block that PR.
 
 ### Concurrency
 
