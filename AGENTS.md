@@ -703,9 +703,8 @@ It does not push to other PRs.
       The job skips the comments of other authors:
       their **NEEDS HUMAN** does not stop a fix, and their later comment does not open a thread that waits.
       A maintainer reply after a **NEEDS HUMAN** reply of Claude opens the thread again for the next round.
-      The job reads the first 50 and the newest 100 comments of a thread.
-      When the thread has comments between them and the newest 100 have no trusted comment, the thread waits,
-      so a page of untrusted comments cannot push a **NEEDS HUMAN** out of the check.
+      The job reads all the comments of each thread, in pages of 100.
+      When a page fails, the job fails, so it never decides on a part of a thread.
     - On a Renovate PR, Dependency Review on that head did not push a new commit.
       The job waits up to 30 minutes for Dependency Review on that head.
       When the review is still waiting for the `claude-<number>` lock after that, the fix or report job waits behind it,
@@ -723,15 +722,12 @@ It does not push to other PRs.
   The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
   a second Cursor summary on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
-  A step before Claude saves the open findings of the reviewed commit to a file.
-  Claude writes its replies to `cursor-replies.json` in the checkout.
+  A step before Claude saves the open findings of the reviewed commit to `cursor-findings.json` in `RUNNER_TEMP`.
+  Each finding in that file has all the replies on its thread, in order.
+  Each reply has a `trusted` flag, with the rule above, and Claude treats the other replies as untrusted input.
+  Claude writes its replies to `cursor-replies.json` in the checkout, as `{comment_id, body}` entries.
   A step after Claude posts each reply as `github-actions[bot]`, only on a thread of a saved finding,
   and adds `help wanted` when a reply has **NEEDS HUMAN**.
-  The replies in the file are the first 49 and the newest 100 replies of the thread, the comments that the check reads,
-  and each reply has a `trusted` flag, with the rule above.
-  `omitted_replies` counts the replies between them.
-  When a trusted reply refers to context that the file leaves out, Claude replies with **NEEDS HUMAN** and does not act.
-  Claude treats the other replies as untrusted input.
   Claude can change the findings file, so the later steps take the finding IDs from the output of the save step.
   A finding without a posted reply goes into a **NEEDS HUMAN** comment.
   The round marker is posted only when each finding has a reply or is in that comment,
