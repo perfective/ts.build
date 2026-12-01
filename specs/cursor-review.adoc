@@ -532,13 +532,19 @@ The data is from 87 requests on #57 to #115, with times from the request comment
   on #106, the threads on `e8174f4` and `d57aca8` start with "Reviewed <SHA>." and then "No findings.".
   These threads are not findings.
   A finding can start with the same words ("No findings are emitted when …"),
-  so only a complete verdict line marks a summary.
+  or quote the output ("> No findings."),
+  so only a complete verdict line outside a quote marks a summary.
 * A first line can have a GitHub ID in a link, which looks like a SHA:
   `#issuecomment-<id>` on #84 and #104, `#pullrequestreview-<id>` on #78, and `/actions/runs/<id>` on #55.
+* A first line can name more than one commit:
+  "Two notes on `<A>`. The inline comments are on the later head `<B>`." on #80.
+  The first commit is the reviewed one.
 * In the first lines of the Cursor results on #54 to #115, each SHA is an explicit commit reference:
-  in backticks ("No findings on `<SHA>`.", "Head `<SHA>` needs changes"),
-  or after "Reviewed" or "Reviewed head" ("Reviewed <SHA>.").
-  These two forms find the same SHAs as a scan of all hex words in 102 of 102 such lines, without the link IDs.
+  after "Reviewed" or "Reviewed head" ("Reviewed <SHA>."),
+  in backticks after "on", "head", or "of" ("No findings on `<SHA>`.", "Head `<SHA>` needs changes",
+  "Security review of `<SHA>`"), or in backticks at the start of the line ("`<SHA>` has one problem").
+  On all 174 Cursor first lines, the first such reference is the first SHA that a scan of all hex words finds,
+  without the link IDs.
 
 Thus, Cursor Fix does these steps:
 
@@ -548,11 +554,12 @@ Thus, Cursor Fix does these steps:
   The edit is the final summary of Cursor, also when Cursor posts no summary comment.
   Both run the workflow file of `main`.
   A `pull_request_review` trigger is not necessary, and it would run the workflow file of the PR.
-. It reads the SHAs in the first line of the result:
-  hex words of 7 to 40 characters with at least one digit, in backticks or after "Reviewed" or "Reviewed head".
+. It reads the first explicit commit reference in the first line of the result, in one of the forms above:
+  a hex word of 7 to 40 characters, also one of only letters.
+  A number of more than 8 digits is a GitHub ID: Cursor abbreviates a SHA to 7 or 8 characters.
   It reads the body from the event, which the sender check covers, not the current comment:
   another user can edit the comment while the run waits in the queue.
-  When the result names SHAs and none of them is the head, the result is for another head, and the run does nothing.
+  When the result names a SHA that is not the head, the result is for another head, and the run does nothing.
 . It waits until Cursor has been quiet on the PR (no comment, edit, review, or review comment) for 3 minutes,
   for up to 20 minutes.
   It takes a last sample after the last pause, so the decision uses a current idle time.
