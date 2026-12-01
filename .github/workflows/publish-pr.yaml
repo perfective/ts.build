@@ -540,6 +540,9 @@ jobs:
                       "Bash(gh pr merge:*)"
 
             # The action can succeed without opening a PR (for example, when Claude stops on a failure).
+            # It also reports success when Claude did not run, and sets `conclusion` only when Claude ran.
+            # Thus, the job passes only when Claude ran and succeeded and a Publish PR is open:
+            # an open PR from an earlier run does not pass a skipped or failed follow-up.
             # When the `state` step stops the run, its error is the report, and a retry would stop again.
             - name: Check the Publish PR
               if: ${{ !cancelled() && steps.state.outcome == 'success' }}
@@ -556,6 +559,9 @@ jobs:
                   # The PR that the `state` step selected (empty when it was not open yet).
                   SELECTED: ${{ steps.state.outputs.pr }}
                   BACKPORT: ${{ steps.state.outputs.backport }}
+                  # The result of the Claude step, and the result that the action sets only when Claude ran.
+                  CLAUDE_STEP: ${{ steps.claude.conclusion }}
+                  CLAUDE_CONCLUSION: ${{ steps.claude.outputs.conclusion }}
               run: |
                   set -euo pipefail
                   # The selected PR, or else the only open PR from the Publish branch in this repository,
@@ -586,26 +592,50 @@ jobs:
                               | if length == 1 and (.[0].base.ref == "main" or .[0].base.ref == $backport)
                                   then .[0].html_url else empty end')"
                   fi
-                  if [ -n "${pr}" ]; then
+                  # Claude ran only when the action set `conclusion`.
+                  claude=false
+                  if [ "${CLAUDE_STEP}" = success ] && [ "${CLAUDE_CONCLUSION}" = success ]; then
+                      claude=true
+                  fi
+                  if [ -n "${pr}" ] && [ "${claude}" = true ]; then
                       echo "::notice::Publish PR: ${pr}"
                       exit 0
                   fi
-                  # A Publish PR that was opened and merged in this run is final too:
-                  # a retry stops on the merged PR, so the job does not post the retry comment.
-                  merged="$(gh api --paginate \
-                      "repos/${REPO}/pulls?state=closed&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
-                      | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" \
-                          '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch
-                              and .merged_at != null) | .number] | sort | .[0] // empty')"
-                  if [ -n "${merged}" ]; then
-                      echo "::error::PR #${merged} was merged while the job ran. Check that it has every fix."
-                      exit 1
+                  if [ -z "${pr}" ]; then
+                      # A Publish PR that was opened and merged in this run is final too:
+                      # a retry stops on the merged PR, so the job does not post the retry comment.
+                      merged="$(gh api --paginate \
+                          "repos/${REPO}/pulls?state=closed&head=${REPO%%/*}:${CLAUDE_BRANCH}&per_page=100" \
+                          | jq -rs --arg repo "${REPO}" --arg branch "${CLAUDE_BRANCH}" \
+                              '[add // [] | .[] | select(.head.repo.full_name == $repo and .head.ref == $branch
+                                  and .merged_at != null) | .number] | sort | .[0] // empty')"
+                      if [ -n "${merged}" ]; then
+                          echo "::error::PR #${merged} was merged while the job ran. Check that it has every fix."
+                          exit 1
+                      fi
+                  fi
+                  if [ "${claude}" = true ]; then
+                      status="The Publish PR for v${VERSION} is not open (${RUN})."
+                      error="No open Publish PR from ${CLAUDE_BRANCH}."
+                  elif [ -z "${CLAUDE_CONCLUSION}" ] && [ "${CLAUDE_STEP}" != failure ]; then
+                      # The action skipped Claude, or an earlier step failed and skipped the Claude step.
+                      status="Claude did not run for the Publish PR of v${VERSION} (${RUN})."
+                      error="Claude did not run (Claude step: ${CLAUDE_STEP})."
+                  else
+                      status="Claude did not finish the Publish PR of v${VERSION} (${RUN})."
+                      error="Claude did not succeed"
+                      error="${error} (Claude step: ${CLAUDE_STEP}, conclusion: ${CLAUDE_CONCLUSION:-none})."
                   fi
                   retry="To retry, remove and add the \`claude\` label on the release issue."
+                  # An open PR from an earlier run does not have the result of this run.
+                  if [ -n "${pr}" ]; then
+                      status="${status} The open Publish PR ${pr} does not have the result of this run."
+                      retry="${retry} You can also repeat the request on that PR."
+                  fi
                   retry="${retry} The run continues on the \`${CLAUDE_BRANCH}\` branch if it exists."
                   gh issue comment "${NUMBER}" --body "$(printf '%s\n\n%s\n%s\n' \
-                      "The Publish PR for v${VERSION} is not open (${RUN})." \
+                      "${status}" \
                       "Check the Claude step in the log." \
                       "${retry}")"
-                  echo "::error::No open Publish PR from ${CLAUDE_BRANCH}."
+                  echo "::error::${error}"
                   exit 1
