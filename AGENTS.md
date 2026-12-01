@@ -691,12 +691,26 @@ Keep the section short, and include only the risks of this change.
 on Renovate PRs and on Claude issue PRs.
 It does not push to other PRs.
 
-- The job starts when Cursor posts the summary comment at the end of a review.
+- The job starts on each Cursor result:
+  a summary comment (`issue_comment: created`),
+  or the edit of the "Taking a look!" acknowledgement into Cursor's final summary (`issue_comment: edited`).
+  Cursor edits the acknowledgement once, also when it posts no summary comment.
   It uses `issue_comment`, so it runs from `main`, and a PR cannot change it or read `CLAUDE_CODE_OAUTH_TOKEN`.
+  Do not start it from `pull_request_review` or `pull_request_review_comment`:
+  those events run the workflow file of the PR (refer to [Workflows](#workflows)).
+- Cursor posts the review comments of one head over minutes, and a summary comment can come before them.
+  Thus, the job first waits until Cursor has been quiet on the PR for 3 minutes, for up to 20 minutes.
+  When Cursor is still active after that, the job does nothing: the next Cursor result starts a new run.
 - The job acts only when these conditions are true:
-    - Cursor reviewed the current head of the PR.
+    - The Cursor result is for the current head of the PR.
+      The job reads the head after the wait.
+      When the first line of the result names a SHA (for example, `Reviewed <SHA>.`), the SHA must be the head.
+      Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
       If the PR has a newer head, Cursor reviews that head, and the job does nothing.
-    - The reviewed head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
+    - The head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
+      A thread is on the head when the commit of its Cursor review (`commit_id`) is the head.
+      GitHub sets that commit, so it is the reliable link from a finding to the head.
+      Cursor submits a review only when it has findings.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
@@ -720,7 +734,7 @@ It does not push to other PRs.
   The job matches the full login and the `Bot` type, so a user account with the base name `github-actions` does not.
   Thus, an ordinary comment with a marker cannot use the round budget or stop a fix.
   The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
-  a second Cursor summary on the same head can queue a second job before the first one posts its marker.
+  a second Cursor result on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
   A step before Claude saves the open findings of the reviewed commit to `cursor-findings.json` in `RUNNER_TEMP`.
   Each finding in that file has all the replies on its thread, in order.
