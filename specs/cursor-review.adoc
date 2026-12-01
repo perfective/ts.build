@@ -438,7 +438,7 @@ Cursor gives nothing that links its answer to one request or one head:
 * The acknowledgement is a new issue comment, about 6 seconds after the request.
   Issue comments have no reply field, and the comment does not quote the request.
   Cursor edits the same comment later into its result, from 2 to 6 minutes after the request.
-  Cursor also posts a separate summary comment.
+  Cursor usually also posts a separate summary comment (refer to <<result-of-the-head>>).
 * Cursor adds no reaction to the request comment (#88, #100, and #101).
 * The acknowledgement has no head SHA.
   A later comment has the SHA only when the model writes it.
@@ -491,8 +491,114 @@ an acknowledgement for a request that came a few seconds earlier, or a summary t
 
 The request tells Cursor to start its summary with "Reviewed <SHA>.".
 The wait step only uses this line to exclude a comment for another head.
+Cursor Fix uses a SHA in the first line of a result to exclude a result for another head
+(refer to <<result-of-the-head>>).
 No step requires it.
-When Cursor writes it reliably, a later check can match the result to the head (refer to <<open-items>>).
+
+[[result-of-the-head]]
+=== The result of the head
+
+Cursor Fix starts from a Cursor result, and it must fix only the findings on the current head.
+The data is from 87 requests on #57 to #115, with times from the request comment.
+
+* The "Reviewed <SHA>." line is not reliable:
+** Cursor edited 68 of 82 acknowledgements into a result with a SHA in the first line,
+   in different forms ("Reviewed `<SHA>`.", "No findings on `<short SHA>`.", "Head `<SHA>` needs changes").
+   The other 14 have no SHA, for example "One finding. …" on #102.
+** Cursor created a separate summary comment that names the head on only 34 heads.
+* Cursor does not always post a summary comment:
+  on #102 (`19e460e`, `eaf8f30`, and `bf14f09`) and #106 (`408c67f`, `ee17443`, and `d57aca8`),
+  the heads got review comments, but Cursor created no comment after the acknowledgement.
+  Its only result was the edit of the acknowledgement.
+  An `issue_comment: created` trigger alone did not start a fix for these heads.
+* Cursor edits the acknowledgement once: on #102, #104, #106, and #115, each one has one edit
+  in `userContentEdits` after its creation.
+  On 25 of the 26 heads with review comments, the edit came after the last review.
+  The exception is #83 `7995024`: a second review, which Cursor ran 15 minutes later,
+  posted its review comments and then a new comment.
+* A summary comment can come before the review comments:
+  on #115 `336c064`, "Reviewed 336c064. No findings." came after 417 seconds,
+  the two reviews after 539 seconds, and a second summary, "Two findings.", after 561 seconds.
+  On #106 `e8174f4`, the summary came 30 seconds before the review.
+* The review comments of one head can come minutes apart: on #106 `ee17443`, from 06:21:46 to 06:24:53.
+* A late result for an earlier head can come after the request for a new head:
+  on #107, the summary for `b956def` came after the request for `0f6d0b9`.
+  The newest request marker then named `0f6d0b9`, so the earlier check accepted that summary for `0f6d0b9`.
+  Also, Cursor edited the acknowledgement for `25a60b0` (created at 06:45:52) into its result at 06:58:44,
+  after the request for `0f6d0b9` at 06:52:56.
+  A late result can have no SHA: on #107, the result for `34b0b3f` was the edit of its acknowledgement
+  ("A rerun that finds the version …"), 101 seconds before the next commit, `b079360`.
+* Cursor creates its acknowledgement about 6 seconds after the request, and an edit does not change `created_at`.
+  Thus, the creation time of a result comes after the request of its head.
+* The commit of a Cursor review (`commit_id`, and `originalCommit` of its review comments) is always the reviewed head,
+  because GitHub sets it.
+  But Cursor usually submits a review only when it has findings, and only when the review API accepts its token
+  (refer to <<acknowledgement>>).
+* Cursor sometimes posts its summary as a review comment:
+  on #106, the threads on `e8174f4` and `d57aca8` start with "Reviewed <SHA>." and then "No findings.".
+  These threads are not findings.
+  A finding can start with the same words ("No findings are emitted when …"),
+  or quote the output ("> No findings.", or a fenced or indented code block),
+  so only a complete verdict line outside a quote or a code block marks a summary.
+* A first line can have a GitHub ID in a link, which looks like a SHA:
+  `#issuecomment-<id>` on #84 and #104, `#pullrequestreview-<id>` on #78, and `/actions/runs/<id>` on #55.
+* A first line can name more than one commit:
+  "Two notes on `<A>`. The inline comments are on the later head `<B>`." on #80.
+  The first commit is the reviewed one.
+* In the first lines of the Cursor results on #54 to #115, each SHA is an explicit commit reference:
+  "Reviewed <SHA>." or "Reviewed head <SHA>" at the start of the line,
+  "head" before a SHA in backticks ("Head `<SHA>` needs changes", "on the later head `<SHA>`"),
+  "findings on", "notes on", or "changes on" before a SHA in backticks ("No findings on `<SHA>`."),
+  "review of" before a SHA in backticks ("Security review of `<SHA>`"),
+  or a SHA in backticks at the start of the line ("`<SHA>` has one problem").
+  On all 174 Cursor first lines, the first such reference is the first SHA that a scan of all hex words finds,
+  without the link IDs.
+
+Thus, Cursor Fix does these steps:
+
+. It starts on `issue_comment` `created` and `edited` from `cursor[bot]`, except "Taking a look!".
+  The sender of the event must also be `cursor[bot]`:
+  the pinned Claude action skips the edit of a comment by another user (`isModeration`).
+  The edit is the final summary of Cursor, also when Cursor posts no summary comment.
+  Both run the workflow file of `main`.
+  A `pull_request_review` trigger is not necessary, and it would run the workflow file of the PR.
+. It reads one explicit commit reference in the first line of the result, in one of the forms above:
+  a hex word of 7 to 40 characters, also one of only letters.
+  "Reviewed <SHA>" at the start of the line, the form that the request asks for, always wins.
+  Otherwise, the first of the other forms in the line counts, also the whole word "reviewed" before a SHA,
+  so a later sentence about another commit ("Previously reviewed <B>") does not replace the current verdict.
+  "Unreviewed" is not "reviewed".
+  In a SHA in backticks at the start of the line only, a number of more than 8 digits is a GitHub ID:
+  Cursor abbreviates a SHA to 7 or 8 characters.
+  It reads the body from the event, which the sender check covers, not the current comment:
+  another user can edit the comment while the run waits in the queue.
+  When the result names a SHA that is not the head, the result is for another head, and the run does nothing.
+. It checks that the result was created after the first Cursor Review request for the head:
+  the `cursor-review: <SHA>` marker in a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
+  The head is the head when the run starts, not when the event came:
+  each head gets two runs (the summary comment and the edit), they wait in one queue,
+  so the second run can start after the next push.
+  A result created before the request for the head is for an older head, also without a SHA, and the run does nothing.
+  Without a request for the head, the run does nothing.
+  On #107, this check rejects each result created before the request for `b079360`,
+  and accepts the two results for `b079360`.
+. It waits until Cursor has been quiet on the PR (no comment, edit, review, or review comment) for 3 minutes,
+  for up to 20 minutes.
+  It reads the head after each sample.
+  When the head changes, the run does nothing at once, also for a result without a SHA:
+  the review of the new head can still be in progress, and its own result starts a new run.
+  Thus, the activity of the review of a new head does not keep the run waiting or make it fail.
+  It takes a last sample after the last pause, so the decision uses a current idle time and head.
+  When Cursor is still active on the same head after 20 minutes, the run fails,
+  so the maintainer sees it and can rerun it:
+  a review comment does not start the workflow, so a skipped result would have no other retry.
+. It fixes only the open Cursor threads whose review commit is the head, without Cursor summary threads.
+  A result without a SHA passes the SHA check, and the review commit links its findings to the head.
+  A head without findings usually has no Cursor review, so there is nothing to fix.
+
+The round marker stops a second fix for the same head.
+A Cursor review comment that comes more than 3 minutes after the previous Cursor activity,
+after the round marker, waits for the maintainer or for the next head.
 
 
 [[open-items]]
@@ -501,9 +607,9 @@ When Cursor writes it reliably, a later check can match the result to the head (
 * **Fix loop.** Claude fixes Cursor's findings in rounds 1 and 2.
   From round 3, it reports and adds `help wanted`.
   A finding that Claude disputes is **NEEDS HUMAN**, and the thread stays open for the maintainer.
-* **Result of the head.** When Cursor starts each summary with "Reviewed <SHA>.",
-  match the result to the head: Cursor Fix can check the SHA instead of the newest request marker,
-  and a commit status on the head can show that Cursor reviewed it (refer to <<acknowledgement>>).
+* **Status of the head.** A commit status on the head can show that Cursor reviewed it.
+  Cursor Fix matches a result to the head (refer to <<result-of-the-head>>),
+  but a head without findings usually has no review, and its result can have no SHA.
 * **Repeated findings.** Tell Cursor not to repeat a finding from a resolved thread
   or a finding that the maintainer declined, unless the new head changes that code.
 * **Repository settings** in `ts.build`:
@@ -518,7 +624,8 @@ When Cursor writes it reliably, a later check can match the result to the head (
 
 == Related files
 
-* `.github/workflows/cursor-review.yaml` and `.github/workflows/workflow-change.yaml`.
+* `.github/workflows/cursor-review.yaml`, `.github/workflows/cursor-fix.yaml`,
+  and `.github/workflows/workflow-change.yaml`.
 * `.cursor/rules/pr-review.mdc`.
 * `AGENTS.md`: "Cursor Review", "Workflow Change", "Concurrency", "Reviewer signatures", and "Code Review Rules".
 * `ROADMAP.adoc`: "Automated PR review".

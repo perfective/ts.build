@@ -22,10 +22,10 @@ Cursor Fix has Claude fix the findings on Renovate PRs and Claude issue PRs, in 
 
 * Tell Cursor not to repeat a finding from a resolved thread, or a finding that the maintainer declined,
 unless the new head changes that code.
-* Match the Cursor result to the head, when Cursor starts each summary with `Reviewed <SHA>.`:
-Cursor Fix can check the SHA instead of the newest request marker,
-and a commit status on the head can show that Cursor reviewed it.
-Now the wait step accepts a `cursor[bot]` comment created in the first 30 seconds after the request,
+* Add a commit status on the head that shows that Cursor reviewed it.
+Cursor Fix matches a result to the head from the commit of a Cursor review or a SHA in the result,
+but a head without findings usually has no review, and its result can have no SHA.
+Now the Cursor Review wait step accepts a `cursor[bot]` comment created in the first 30 seconds after the request,
 unless the comment starts with `Reviewed <SHA>.` for another head.
 
 

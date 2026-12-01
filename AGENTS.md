@@ -691,12 +691,50 @@ Keep the section short, and include only the risks of this change.
 on Renovate PRs and on Claude issue PRs.
 It does not push to other PRs.
 
-- The job starts when Cursor posts the summary comment at the end of a review.
+- The job starts on each Cursor result:
+  a summary comment (`issue_comment: created`),
+  or the edit of the "Taking a look!" acknowledgement into Cursor's final summary (`issue_comment: edited`).
+  Cursor edits the acknowledgement once, also when it posts no summary comment.
+  The author of the comment and the sender of the event must both be `cursor[bot]`:
+  the Claude action skips the edit of a comment by another user.
   It uses `issue_comment`, so it runs from `main`, and a PR cannot change it or read `CLAUDE_CODE_OAUTH_TOKEN`.
+  Do not start it from `pull_request_review` or `pull_request_review_comment`:
+  those events run the workflow file of the PR (refer to [Workflows](#workflows)).
+- Cursor posts the review comments of one head over minutes, and a summary comment can come before them.
+  Thus, the job first waits until Cursor has been quiet on the PR for 3 minutes, for up to 20 minutes.
+  It reads the head after each sample, and it stops as soon as the head changes.
+  When Cursor is still active after 20 minutes on the same head, the job fails, so the maintainer can rerun it:
+  a review comment does not start the workflow, so nothing else retries the fix.
 - The job acts only when these conditions are true:
-    - Cursor reviewed the current head of the PR.
-      If the PR has a newer head, Cursor reviews that head, and the job does nothing.
-    - The reviewed head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
+    - The Cursor result is for the current head of the PR.
+      When the first line of the result names a SHA, the SHA must be the head.
+      Only an explicit commit reference counts.
+      "Reviewed <SHA>" at the start of the line, the form that the request asks for, always wins.
+      Otherwise, the first of these forms in the line counts: the whole word "reviewed" before a SHA,
+      "head" before a SHA in backticks, "findings on", "notes on", or "changes on" before a SHA in backticks,
+      "review of" before a SHA in backticks, or a SHA in backticks at the start of the line.
+      In the last form, a number of more than 8 digits is a GitHub ID, for example a run ID.
+      A later SHA in the line names another commit, for example a comparison or an earlier review.
+      "Unreviewed" is not "reviewed", and other hex words, for example GitHub IDs in links, are not SHAs.
+      The job reads the text from the event, not the current comment, so a later edit by another user cannot change it.
+      Cursor writes the SHA only sometimes, so a result without a SHA passes this check.
+    - The Cursor result was created after the first Cursor Review request for the head
+      (the `cursor-review` marker in a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`).
+      The job takes the head when the run starts, and a run that waited in the queue can start after a push.
+      A late result for an older head can have no SHA.
+      Cursor creates the acknowledgement a few seconds after its request, and an edit does not change `created_at`.
+      Thus, a result created before the request for the head is for an older head, and the job does nothing.
+      Without a request for the head, the job does nothing too.
+    - The head did not change during the wait.
+      If the PR has a newer head, Cursor reviews that head, its result starts a new run, and the job does nothing.
+    - The head has open Cursor threads that do not wait for the maintainer (**NEEDS HUMAN**).
+      A thread is on the head when the commit of its Cursor review (`commit_id`) is the head.
+      GitHub sets that commit, so it is the reliable link from a finding to the head.
+      A thread that is a Cursor summary is not a finding: Cursor sometimes posts its summary as a review comment.
+      A summary has a complete verdict line, "No findings." or "No findings on <SHA>.",
+      after an optional "Reviewed <SHA>." on that line or the line before.
+      A finding that only starts with the words "No findings", or that quotes "> No findings."
+      or shows it in a fenced or indented code block, stays a finding.
       A thread waits when its newest trusted comment has **NEEDS HUMAN**.
       A trusted comment is a reply that the workflow posted for Claude (the `github-actions` bot)
       or a comment from a human `OWNER`, `MEMBER`, or `COLLABORATOR`.
@@ -720,7 +758,7 @@ It does not push to other PRs.
   The job matches the full login and the `Bot` type, so a user account with the base name `github-actions` does not.
   Thus, an ordinary comment with a marker cannot use the round budget or stop a fix.
   The route job checks the markers before the lock, and the fix and report jobs check them again after they get it:
-  a second Cursor summary on the same head can queue a second job before the first one posts its marker.
+  a second Cursor result on the same head can queue a second job before the first one posts its marker.
 - Claude has no `gh api` rule.
   A step before Claude saves the open findings of the reviewed commit to `cursor-findings.json` in `RUNNER_TEMP`.
   Each finding in that file has all the replies on its thread, in order.

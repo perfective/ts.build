@@ -1,9 +1,14 @@
 name: Cursor Fix
 on:
-    # Cursor posts a new summary comment when it finishes a review ("Two findings on <sha>", "No findings").
+    # A Cursor result starts a run: a summary comment (`created`),
+    # or the edit of the "Taking a look!" acknowledgement into Cursor's final summary (`edited`).
+    # Cursor edits the acknowledgement once, usually after its review comments,
+    # also when it posts no summary comment (#102 and #106).
+    # The route job decides from the state on GitHub, not from the event.
     # `issue_comment` runs this file from `main`, so a PR cannot change the fix job or read the Claude token.
+    # Do not add `pull_request_review` or `pull_request_review_comment`: they run the workflow file of the PR.
     issue_comment:
-        types: [created]
+        types: [created, edited]
 
 permissions: {}
 
@@ -13,16 +18,21 @@ jobs:
     route:
         name: Decide whether Claude fixes the findings
         # The "Taking a look!" acknowledgement comes first, before the review. It is not a result.
+        # Its edit into the result has the new body, so it passes.
+        # The sender must be Cursor too: on `edited`, `comment.user` is the author, and `sender` is the editor.
+        # The Claude action skips an edit by another user (`isModeration`), so that edit must not reach the fix job.
         if: >-
             github.event.issue.pull_request
             && github.event.comment.user.login == 'cursor[bot]'
+            && github.event.sender.login == 'cursor[bot]'
             && !startsWith(github.event.comment.body, 'Taking a look')
         concurrency:
             group: cursor-fix-route-${{ github.event.issue.number }}
             cancel-in-progress: false
             queue: max
         runs-on: ubuntu-latest
-        timeout-minutes: 40
+        # Up to 20 minutes for Cursor to finish, and up to 30 minutes for Dependency Review.
+        timeout-minutes: 60
         outputs:
             action: ${{ steps.decide.outputs.action }}
             pr: ${{ steps.decide.outputs.pr }}
@@ -76,13 +86,121 @@ jobs:
                       none "PR #${PR} is not a Renovate PR or a Claude issue PR."
                   fi
 
+                  # The commit that the Cursor result names in its first line.
+                  # Cursor writes the SHA only sometimes, and in different forms.
+                  # Only an explicit commit reference counts, in this order:
+                  # 1. "Reviewed <SHA>." or "Reviewed head <SHA>" at the start of the line,
+                  #    with or without backticks: the form that the review request asks for. It always wins.
+                  # 2. Otherwise, the first of these forms in the line:
+                  #    - the whole word "reviewed" before a SHA ("Based on `<A>`, reviewed <B>.");
+                  #    - "head" before a SHA in backticks ("Head `<SHA>` needs", "on the later head `<SHA>`");
+                  #    - "finding", "note", or "change" (or their plurals) and "on" before a SHA in backticks
+                  #      ("No findings on `<SHA>`.", "Two notes on `<SHA>`.");
+                  #    - "review of" before a SHA in backticks ("Security review of `<SHA>`");
+                  #    - a SHA in backticks at the start of the line ("`<SHA>` has one problem").
+                  #    In the last form only, a number of more than 8 digits is a GitHub ID, for example a run ID,
+                  #    and the next candidate counts: Cursor abbreviates a SHA to 7 or 8 characters.
+                  # These forms have every SHA in the first lines of the Cursor results on #54 to #115,
+                  # and every "Reviewed" there is at the start of the line.
+                  # A later SHA is another commit, for example
+                  # "Two notes on `<A>`. The inline comments are on the later head `<B>`." on #80,
+                  # or "Two findings on `<A>`. Previously reviewed <B>."
+                  # "Unreviewed" is not "reviewed", and other hex words in prose are not SHAs, for example
+                  # GitHub IDs in links (`#issuecomment-<id>` on #84 and #104, `/actions/runs/<id>` on #55).
+                  # A SHA can be only hex letters, or only digits.
+                  # The text is the body in the event, the edit that the `if` above checked,
+                  # not the current body: another user can edit the comment while this run waits in the queue.
+                  # The comment is untrusted text: only this SHA is read from it.
+                  named="$(jq -r '
+                      "([0-9a-f]{7,40})" as $hex
+                      | first((.comment.body // "") | split("\n")[] | select(test("\\S"))) // ""
+                      | [match("^[#*_\\s]*Reviewed[*_\\s]+(?:head[*_\\s]+)?`?" + $hex + "(?![0-9a-z])"; "i")
+                              | .captures[0].string]
+                          + [match("\\breviewed[*_\\s]+(?:head[*_\\s]+)?`?(?<reviewed>[0-9a-f]{7,40})(?![0-9a-z])"
+                                  + "|\\bhead[*_\\s]+`(?<head>[0-9a-f]{7,40})`"
+                                  + "|\\b(?:findings?|notes?|changes?)[*_\\s]+on[*_\\s]+`(?<on>[0-9a-f]{7,40})`"
+                                  + "|\\breview[*_\\s]+of[*_\\s]+`(?<of>[0-9a-f]{7,40})`"
+                                  + "|^[#*_\\s]*`(?<start>[0-9a-f]{7,40})`"; "gi")
+                              | first(.captures[] | select(.string != null))
+                              | select(.name != "start" or (.string | test("^[0-9]{9,}$") | not))
+                              | .string]
+                      | first(.[]) // "" | ascii_downcase' "${GITHUB_EVENT_PATH}")"
+                  # A result that names a SHA is for that commit, and it must be the head.
+                  # A result without a SHA can be for any head: the findings are matched on the review commit below.
+                  if [ -n "${named}" ] && [[ "${sha}" != "${named}"* ]]; then
+                      none "The Cursor result is for ${named}, but the head is ${sha}."
+                  fi
+
+                  # A result for the head comes after the Cursor Review request for the head.
+                  # `sha` is the head when this run starts, not when the event came:
+                  # a run that waited in the route queue can start after a push.
+                  # A result for an older head can also come after the next request, and it can have no SHA:
+                  # on #107, Cursor edited the acknowledgement for `25a60b0` after the request for `0f6d0b9`.
+                  # Cursor creates the acknowledgement about 6 seconds after its request,
+                  # and an edit does not change `created_at`.
+                  # Thus, a result that was created before the first request for the head is for an older head.
+                  # Only a request from a human maintainer counts:
+                  # Cursor Review posts it with the maintainer's token, and another author's marker does not count.
+                  # Without a request for the head, Cursor did not review it on this request, and the run does nothing.
+                  requested="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
+                      | jq -rs --arg marker "<!-- cursor-review: ${sha} -->" '[.[][]
+                          | select(.user.type == "User")
+                          | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+                          | select(.body // "" | contains($marker))
+                          | .created_at | fromdateiso8601] | min // ""')"
+                  [ -n "${requested}" ] \
+                      || none "No Cursor Review request for ${sha}. The Cursor result is for another head."
+                  created="$(jq -r '.comment.created_at | fromdateiso8601' "${GITHUB_EVENT_PATH}")"
+                  [ "${created}" -ge "${requested}" ] \
+                      || none "The Cursor result came before the request for ${sha}. It is for an older head."
+
+                  # Cursor posts the review comments of one head over minutes (up to 3 minutes apart on #106),
+                  # and a summary comment can come before them (#106 and #115).
+                  # Thus, wait until Cursor has been quiet on the PR for 3 minutes, so the fix sees all the findings.
+                  # When Cursor is still active after 20 minutes, the job fails, so the maintainer sees the skip
+                  # and can rerun it: a review comment does not start this workflow, so it alone gives no retry.
+                  # `idle` is the seconds since the last Cursor comment, edit, review, or review comment on the PR.
+                  # A failed read stops the job: it is not the same as no activity.
+                  cursor_idle() {
+                      local issue reviews inline last
+                      issue="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
+                          --jq '.[] | select(.user.login == "cursor[bot]") | .updated_at')"
+                      reviews="$(gh api --paginate "/repos/${REPO}/pulls/${PR}/reviews?per_page=100" \
+                          --jq '.[] | select(.user.login == "cursor[bot]") | .submitted_at // empty')"
+                      inline="$(gh api --paginate "/repos/${REPO}/pulls/${PR}/comments?per_page=100" \
+                          --jq '.[] | select(.user.login == "cursor[bot]") | .updated_at')"
+                      last="$(printf '%s\n' "${issue}" "${reviews}" "${inline}" \
+                          | jq -Rn '[inputs | select(length > 0) | fromdateiso8601] | max // 0')"
+                      idle=$(($(date -u +%s) - last))
+                  }
+                  # Read the head after each sample. A push during the wait starts a new Cursor review,
+                  # and its result starts a new run: this run stops at once, also for a result without a SHA,
+                  # because the review of the new head can still be in progress.
+                  # The activity of that review does not keep this run waiting, and it does not make it fail.
+                  # The head is read after the idle time, so the decision uses a head that is not older than that time.
+                  # The last sample comes after the last sleep, so the decision uses a fresh idle time.
+                  quiet=180
+                  for attempt in $(seq 1 41); do
+                      cursor_idle
+                      pull="$(gh api "/repos/${REPO}/pulls/${PR}")"
+                      [ "$(jq -r '.state' <<< "${pull}")" = "open" ] || none "PR #${PR} is not open."
+                      current="$(jq -r '.head.sha' <<< "${pull}")"
+                      [ "${current}" = "${sha}" ] \
+                          || none "The head moved to ${current} during the wait. Its Cursor result starts a new run."
+                      [ "${idle}" -ge "${quiet}" ] && break
+                      if [ "${attempt}" -lt 41 ]; then
+                          sleep 30
+                      fi
+                  done
+                  if [ "${idle}" -lt "${quiet}" ]; then
+                      echo "::error::Cursor is still active on PR #${PR} after 20 minutes," \
+                          "and the head is still ${sha}." \
+                          "Rerun this job when Cursor is done, or check the open Cursor threads."
+                      exit 1
+                  fi
+
                   comments="$(gh api --paginate "/repos/${REPO}/issues/${PR}/comments?per_page=100" \
                       | jq -s 'add // []')"
-                  # The head that Cursor reviewed: the SHA of the newest Cursor Review request.
-                  reviewed="$(jq -r '[.[] | .body | capture("<!-- cursor-review: (?<sha>[0-9a-f]{40}) -->")?
-                      | .sha] | last // ""' <<< "${comments}")"
-                  [ "${reviewed}" = "${sha}" ] \
-                      || none "Cursor reviewed ${reviewed:-no head}, but the head is ${sha}. A new review follows."
                   # Only this workflow posts the `cursor-fix-*` markers, as `github-actions[bot]`.
                   # A marker in a comment from another author does not use the round budget or stop a fix.
                   # Match the full login and the bot type: a user account can have the base name `github-actions`.
@@ -114,6 +232,11 @@ jobs:
                   fi
 
                   # Open Cursor findings on the reviewed head, without the ones that wait for a maintainer.
+                  # A finding is on the head when the commit of its Cursor review (`originalCommit`,
+                  # the `commit_id` of the review) is the head. GitHub sets that commit, so it is the reliable link.
+                  # Cursor sometimes posts its summary as a review comment ("Reviewed <SHA>." and "No findings."
+                  # on #106 `e8174f4` and `d57aca8`). Such a summary thread is not a finding.
+                  # The findings step uses the same rule.
                   # A thread waits when its newest trusted comment has NEEDS HUMAN.
                   # A trusted comment is a reply that this workflow posted for Claude (the `github-actions` bot;
                   # GraphQL gives its login without `[bot]`) or a comment from a human maintainer.
@@ -143,10 +266,26 @@ jobs:
                               }
                           }
                       }' | jq --arg sha "${sha}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
+                          # A summary is a complete verdict line, without emphasis or code marks:
+                          # "No findings." or "No findings on <SHA>.",
+                          # after an optional "Reviewed <SHA>." on that line or the line before.
+                          # A finding that only starts with "No findings" ("No findings are emitted when ...") stays.
+                          # A quoted verdict ("> No findings.") is output that a finding quotes, so it stays too.
+                          # The lines are counted before the marks are removed: a code fence stays a line,
+                          # so a fenced sample ("```", "No findings.", "```") is not the first verdict line.
+                          # A line indented by 4 spaces or a tab is an indented code block, never a verdict.
+                          def summary: [(.body // "") | split("\n")[] | select(test("\\S"))
+                                  | if test("^( {4}|\\t)") then "" else gsub("^\\s+|\\s+$"; "") | gsub("[*_`]"; "") end]
+                              | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
+                              | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
+                              | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))
+                              or (((.[0] // "") | test("^" + $reviewed + "$"; "i"))
+                                  and ((.[1] // "") | test("^" + $verdict + "$"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")
-                          | select(.comments.nodes[0].originalCommit.oid == $sha)]')"
+                          | select(.comments.nodes[0].originalCommit.oid == $sha)
+                          | select(.comments.nodes[0] | summary | not)]')"
                   for id in $(jq -r '.[] | select(.comments.pageInfo.hasNextPage) | .id' <<< "${threads}"); do
                       gh api graphql --paginate -F id="${id}" -f query='
                           query($id: ID!, $endCursor: String) {
@@ -218,7 +357,7 @@ jobs:
                   persist-credentials: false
 
             # Another run can push while this job waits in the `claude-<number>` queue.
-            # Another route run for the same head (for example, after a second Cursor summary) can queue a fix job
+            # Another route run for the same head (for example, after a second Cursor result) can queue a fix job
             # before this round posts its marker.
             # The marker check of `route` runs before the lock, so check the markers again here.
             - name: Confirm the reviewed commit is still the branch tip
@@ -341,10 +480,19 @@ jobs:
                               }
                           }
                       }' | jq --arg sha "${SHA}" 'def who: (.author.login // "") | sub("\\[bot\\]$"; "");
+                          # The same rule as in `route`: a Cursor summary in a review comment is not a finding.
+                          def summary: [(.body // "") | split("\n")[] | select(test("\\S"))
+                                  | if test("^( {4}|\\t)") then "" else gsub("^\\s+|\\s+$"; "") | gsub("[*_`]"; "") end]
+                              | "Reviewed\\s+(head\\s+)?[0-9a-fA-F]{7,40}\\.?" as $reviewed
+                              | "No findings(\\s+on\\s+(head\\s+)?[0-9a-fA-F]{7,40})?\\.?" as $verdict
+                              | ((.[0] // "") | test("^(" + $reviewed + "\\s*)?" + $verdict + "$"; "i"))
+                              or (((.[0] // "") | test("^" + $reviewed + "$"; "i"))
+                                  and ((.[1] // "") | test("^" + $verdict + "$"; "i")));
                           [.data.repository.pullRequest.reviewThreads.nodes[]
                           | select(.isResolved | not)
                           | select(.comments.nodes[0] | who == "cursor")
-                          | select(.comments.nodes[0].originalCommit.oid == $sha)]')"
+                          | select(.comments.nodes[0].originalCommit.oid == $sha)
+                          | select(.comments.nodes[0] | summary | not)]')"
                   for id in $(jq -r '.[] | select(.comments.pageInfo.hasNextPage) | .id' <<< "${threads}"); do
                       gh api graphql --paginate -F id="${id}" -f query='
                           query($id: ID!, $endCursor: String) {
@@ -431,7 +579,8 @@ jobs:
                   CLAUDE_BRANCH: ${{ needs.route.outputs.branch }}
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-                  # The triggering comment comes from the Cursor GitHub App.
+                  # The triggering comment or its edit comes from the Cursor GitHub App.
+                  # With a prompt, the action uses agent mode for each `issue_comment` action, `edited` included.
                   allowed_bots: 'cursor[bot]'
                   # Only Renovate PRs and Claude issue PRs reach this job, and their branches are in this repository.
                   restrict_untrusted_prs: 'false'
