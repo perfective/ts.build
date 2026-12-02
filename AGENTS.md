@@ -568,6 +568,9 @@ describes the two comments:
   Renovate leaves it unchanged, because it cannot tell which branch or tag the SHA belongs to.
 
 A consumer pin uses the version tag of the release that contains the file (`# vX.Y.Z`).
+Until a release contains the file, pin the full merge commit SHA and comment it `# main`.
+After the first release that contains the file,
+change the pin to that release's commit SHA and the comment to `# vX.Y.Z`.
 
 The `permissions` of the caller job are a ceiling.
 The caller must grant each permission that the reusable jobs use.
