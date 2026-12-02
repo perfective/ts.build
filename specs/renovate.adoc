@@ -68,6 +68,7 @@ before investing in a controller.
 * A regex manager reads the `node-version` input default
   in `.github/workflows/reusable-*.yaml` as the `node` dependency
   (`node-version` datasource, `node` versioning).
+  The match is the whole `node-version` key and stops at the next input key.
   Those updates use the weekly GitHub Actions schedule,
   the 3-day wait, and the `github-actions-` branch prefix.
 
