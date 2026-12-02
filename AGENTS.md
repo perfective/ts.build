@@ -1013,11 +1013,15 @@ The maintainer must examine each of these changes.
   Below that limit, the list is complete.
   At 300 files, the job reads the files of each commit on the event head.
   When those lists are complete and none are watched, the job passes.
+  When a commit edits a watched path and a later commit restores it,
+  the job passes if every watched path matches at the merge base and the event head.
+  That pass does not remove a label an earlier run applied.
   When a commit lists 3000 files, or the pull request has more commits than the job reads,
+  and the head was not shown to match the merge base,
   the full diff cannot be verified: the job fails and asks the maintainer to check it.
-- Only a watched file in a complete list makes a confirmed change.
-  A checked commit that changed a watched file, for example an edit that a later commit reverted,
-  is listed on its own, so the maintainer can check whether a workflow or agent run used that revision.
+- Only a watched file that differs at the event head makes a confirmed change.
+  A checked commit that changed a watched path and then restored it does not fail the check
+  when that path matches at the merge base and the event head.
   The job does not read the runs.
 - The commit API lists at most 3000 files of a commit.
   The job lists each commit at that limit without a watched file, and asks the maintainer to check its full diff.
@@ -1025,7 +1029,10 @@ The maintainer must examine each of these changes.
   When that list shows a watched file, the job adds the label before it reads the commits,
   so a failed later page, a timeout, or a rate limit keeps the label.
   When the list is at 300 files and shows no watched file, the job reads the commits first
-  and passes when their file lists are complete and none are watched.
+  and passes when their file lists are complete and none are watched,
+  or when the watched paths match at the merge base and the event head.
+  If an extra compare page or a commit-file request fails, the job adds the label,
+  names that lookup in the summary, and fails.
   It reads at most 250 commits, and it reports how many commits remain for a manual check.
 - The job runs on each push.
   A head that changes no watched file passes.
