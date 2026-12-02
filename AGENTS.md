@@ -602,7 +602,8 @@ The CI caller sets no concurrency group.
 The Cursor Review caller sets no concurrency group.
 The reusable job keeps `cursor-review-<number>`.
 The Workflow Change caller sets no concurrency group.
-The reusable job keeps `workflow-change-<number>`.
+The reusable job keeps `workflow-change-<number>`, with `cancel-in-progress: false` and `queue: max`.
+A later push does not cancel the run that adds the `workflow-change` label.
 
 A change to a reusable file affects a consumer only after the consumer updates its pin.
 Workflow Change flags that update in the consumer.
@@ -1043,7 +1044,8 @@ The maintainer must examine each of these changes.
   Thus, a new Renovate push or a `claude-review` label replaces an older review, also one that waits in the queue.
   A running Claude or Cursor Fix job on the branch is not canceled: the review starts after it.
   When a cancel fails, the job checks the older run again, and fails if that run is still active.
-- Workflow Change uses its own `workflow-change-<number>` group, and a newer run cancels the running one.
+- Workflow Change uses its own `workflow-change-<number>` group, with `queue: max`.
+  A newer run does not cancel the running one, so a revert push cannot drop the label.
 - Cursor Review uses its own `cursor-review-<number>` group, and a newer head cancels the waiting request.
 - The route job of Cursor Fix uses `cursor-fix-route-<number>`.
   Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.

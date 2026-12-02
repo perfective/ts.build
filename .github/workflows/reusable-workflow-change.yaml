@@ -36,9 +36,13 @@ jobs:
     # A later push that drops a watched change gets a passing run, and the `workflow-change` label stays.
     flag:
         name: Flag workflow changes
+        # A later push that reverts a watched change starts another run in this group.
+        # Canceling the first run can drop the `workflow-change` label before that run adds it.
+        # `queue: max` also keeps a run that is still waiting.
         concurrency:
             group: workflow-change-${{ github.event.pull_request.number }}
-            cancel-in-progress: true
+            cancel-in-progress: false
+            queue: max
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
