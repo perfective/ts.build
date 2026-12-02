@@ -242,10 +242,13 @@ jobs:
                   SCRIPTS: ${{ inputs.verify-scripts }}
                   EXTRA: ${{ inputs.extra-allowed-tools }}
                   DOMAINS: ${{ inputs.webfetch-domains }}
+                  MODEL: ${{ inputs.model }}
               run: |
                   set -euo pipefail
                   # `set -f`: a wildcard must reach the check, not a file name in the checkout.
                   set -f
+                  # Letters, digits, `.`, and `-`. A space would become another `claude_args` flag.
+                  [[ "${MODEL}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad model: ${MODEL}"; exit 1; }
                   rules=
                   names=()
                   for s in ${SCRIPTS}; do
@@ -272,16 +275,20 @@ jobs:
                       [[ "${d}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad domain: ${d}"; exit 1; }
                       rules+="\"WebFetch(domain:${d})\""$'\n'
                   done
-                  # One rule: a tool name and an optional specifier in parentheses, with no quote inside.
+                  # One quoted rule. A built-in name may have a specifier in parentheses, with no quote inside.
+                  # An MCP rule is the exact name `mcp__<server>__<tool>`, with no specifier.
                   rule_pattern='^"[A-Za-z]+(\([^"]+\))?"$'
+                  mcp_pattern='^"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+"$'
                   while IFS= read -r line; do
                       [ -z "${line}" ] && continue
-                      [[ "${line}" =~ ${rule_pattern} ]] || { echo "::error::Bad tool rule: ${line}"; exit 1; }
+                      [[ "${line}" =~ ${rule_pattern} ]] || [[ "${line}" =~ ${mcp_pattern} ]] \
+                          || { echo "::error::Bad tool rule: ${line}"; exit 1; }
                       rules+="${line}"$'\n'
                   done <<< "${EXTRA}"
                   echo "Verification: ${verify}"
                   delimiter="rules_$(openssl rand -hex 8)"
                   {
+                      echo "model=${MODEL}"
                       echo "rules<<${delimiter}"
                       printf '%s' "${rules}"
                       echo "${delimiter}"
@@ -320,7 +327,7 @@ jobs:
                   # `--permission-mode default`: only the allowed tools run, and the headless run denies the others.
                   # The action default is auto mode, where a safety review can pass a tool that no rule covers.
                   claude_args: |
-                      --model ${{ inputs.model }}
+                      --model ${{ steps.tools.outputs.model }}
                       --permission-mode default
                       ${{ steps.issue-pr.outputs.claude-args }}
                       ${{ steps.install.outputs.claude-args }}
