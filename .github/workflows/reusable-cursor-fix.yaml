@@ -617,6 +617,8 @@ jobs:
                   DOMAINS: ${{ inputs.webfetch-domains }}
               run: |
                   set -euo pipefail
+                  # `set -f`: a wildcard must reach the check, not a file name in the checkout.
+                  set -f
                   rules=
                   names=()
                   for s in ${SCRIPTS}; do
@@ -887,9 +889,11 @@ jobs:
             # A reply with **NEEDS HUMAN** adds the `help wanted` label.
             # When the save step failed, Claude did not see the findings, and the empty IDs would account for none:
             # the step does not run, so the round marker is not posted, and a rerun can fix this head.
+            # A failed tool-rule step does not run this step either, so a bad input does not record the round.
             - name: Post Claude's replies
               if: >-
                   ${{ !cancelled() && steps.head.outputs.current == 'true'
+                  && steps.tools.conclusion == 'success'
                   && steps.findings.outcome == 'success' }}
               id: replies
               working-directory: ${{ runner.temp }}

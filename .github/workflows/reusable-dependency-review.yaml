@@ -236,6 +236,8 @@ jobs:
                   DOMAINS: ${{ inputs.webfetch-domains }}
               run: |
                   set -euo pipefail
+                  # `set -f`: a wildcard must reach the check, not a file name in the checkout.
+                  set -f
                   rules=
                   names=()
                   for s in ${SCRIPTS}; do
