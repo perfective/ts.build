@@ -509,8 +509,90 @@ and the few writes that its task needs:
   Its `resolve` job skips a fork PR, because the action stops on a fork without a `conclusion` output.
 
 [Continuous Integration](.github/workflows/ci.yaml) runs on PRs and on pushes to `main` or `vX.Y.x`.
+It calls [reusable-ci.yaml](.github/workflows/reusable-ci.yaml).
 It sets `permissions: contents: read`.
+The checks are `build / Build (22.x)`, `build / Build (24.x)`, and `build / Build (26.x)`.
 It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `24.x`, and `26.x`.
+
+### Reusable workflows
+
+A reusable workflow is a file `reusable-<name>.yaml` directly in `.github/workflows/`.
+GitHub Actions calls a reusable workflow only from that directory.
+Callers keep their names (`ci.yaml`, and the other workflow files).
+npm trusted publishing uses the file name `publish.yaml`,
+and Cursor Fix uses the file name `dependency-review.yaml`.
+
+| File                                                     | Input           | Type    | Default                  |
+| -------------------------------------------------------- | --------------- | ------- | ------------------------ |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `node-versions` | string  | `["22.x","24.x","26.x"]` |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `run-tests`     | boolean | `false`                  |
+
+`node-versions` is a JSON array.
+The matrix reads it with `fromJSON`.
+When `run-tests` is `true`, the job runs `npm run test:build` after `npm run lint:build`.
+This repository leaves both inputs at their defaults,
+so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run tests.
+
+This repository calls its own reusable files with `./`,
+for example `uses: ./.github/workflows/reusable-ci.yaml`.
+A `./` call uses the file from the commit of the caller,
+so a PR runs its own copy, as a `pull_request` workflow does now.
+Renovate does not extract a `./` call.
+It is a local reference.
+
+A consumer pins a full commit SHA and a version comment.
+Never a branch or a tag without the SHA:
+
+```yaml
+uses: perfective/ts.build/.github/workflows/reusable-<name>.yaml@<full SHA> # vX.Y.Z
+```
+
+The `github-actions` manager names that dependency `perfective/ts.build`.
+The name is the repository.
+The `depType` is `workflow` when the path is `.github/workflows/<file>.yaml`.
+[The manager documentation](https://docs.renovatebot.com/modules/manager/github-actions/)
+describes the two comments:
+
+- A SHA pin with the comment `# main` uses the `github-digest` datasource and `exact` versioning.
+  `main` does not match a version (`/^v?\d+/`), so Renovate reads it as a branch name.
+  It updates the SHA when `main` moves, and the comment stays `main`.
+  These refs have no version ordering, so the update is a digest update.
+  When a tag and a branch share a name, Renovate uses the tag.
+  A `# main` pin follows the branch, including before the next release.
+- A SHA pin with a version comment, for example `# v0.23.2`, uses the `github-tags` datasource
+  and `github-actions` versioning.
+  The comment is the current version.
+  Renovate can replace the SHA and the comment with a newer tag,
+  and it replaces the SHA when the tag in the comment points at a new commit.
+- A bare SHA with no comment is disabled (`unversioned-reference`).
+  Renovate leaves it unchanged, because it cannot tell which branch or tag the SHA belongs to.
+
+A consumer pin uses the version tag of the release that contains the file (`# vX.Y.Z`).
+Until a release contains the file, pin the full merge commit SHA and comment it `# main`.
+After the first release that contains the file,
+change the pin to that release's commit SHA and the comment to `# vX.Y.Z`.
+
+The `permissions` of the caller job are a ceiling.
+The caller must grant each permission that the reusable jobs use.
+A reusable job can only reduce them.
+
+The caller passes each secret by name.
+The reusable workflow declares it under `on.workflow_call.secrets` with `required: true`.
+Do not use `secrets: inherit`:
+it would give `CLAUDE_CODE_OAUTH_TOKEN` to CI and Workflow Change.
+
+`environment` stays on the job in the reusable workflow.
+The caller job cannot set it, and it passes the environment secret by name.
+
+`github`, `vars`, and the event are those of the caller.
+
+A caller has no `pull_request_review` or `pull_request_review_comment` trigger.
+
+A caller has no concurrency group that a reusable job also uses.
+The CI caller sets no concurrency group.
+
+A change to a reusable file affects a consumer only after the consumer updates its pin.
+Workflow Change flags that update in the consumer.
 
 ### Secrets
 
