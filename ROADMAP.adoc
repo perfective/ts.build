@@ -57,6 +57,12 @@ or run the npm commands as another user.
 * Add a manual Publish workflow run that removes an `lts-*` dist-tag.
 It needs the *Allow npm dist-tag* option on the npm trusted-publisher configuration
 (the configuration must be deleted and created again) and npm 11.21.0 or later in the job.
+* Move the `npm` job of `publish.yaml` into `reusable-publish.yaml`.
+For `workflow_call`, npm checks the caller workflow filename,
+not the workflow that runs `npm publish`.
+When the called workflow runs `npm publish`,
+the caller and the callee both need `id-token: write`.
+Until that move, the caller keeps the `npm` job, the `npm` environment, and the `publish` concurrency group.
 
 
 == Major changes

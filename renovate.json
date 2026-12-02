@@ -17,6 +17,19 @@
     "vulnerabilityAlerts": {
         "labels": ["dependencies", "vulnerability"]
     },
+    "customManagers": [
+        {
+            "customType": "regex",
+            "description": "The node-version workflow_call input default in reusable-*.yaml",
+            "managerFilePatterns": ["/^\\.github\\/workflows\\/reusable-.*\\.yaml$/"],
+            "matchStrings": [
+                "(?:^|\\n)[ \\t]+node-version:\\n(?:[ \\t]+[^\\n]*[^:\\n]\\n)*?[ \\t]+default: '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"
+            ],
+            "depNameTemplate": "node",
+            "datasourceTemplate": "node-version",
+            "versioningTemplate": "node"
+        }
+    ],
     "packageRules": [
         {
             "description": "Label major updates for careful review",
@@ -36,6 +49,15 @@
         {
             "description": "GitHub Actions: pinned to commit SHAs, updated weekly after a 3-day wait; the renovate/github-actions- branches skip Dependency Review",
             "matchManagers": ["github-actions"],
+            "extends": ["schedule:weekly"],
+            "minimumReleaseAge": "3 days",
+            "additionalBranchPrefix": "github-actions-"
+        },
+        {
+            "description": "Reusable workflow Node.js input defaults: weekly, 3 days after the release, on renovate/github-actions- branches",
+            "matchManagers": ["custom.regex"],
+            "matchDatasources": ["node-version"],
+            "matchDepNames": ["node"],
             "extends": ["schedule:weekly"],
             "minimumReleaseAge": "3 days",
             "additionalBranchPrefix": "github-actions-"

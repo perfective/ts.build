@@ -234,6 +234,8 @@ Release steps:
     After CI passes, the maintainer squash-merges it.
     Then the maintainer signs and pushes the tag with `git tag -s vX.Y.Z` and `git push origin vX.Y.Z`.
 4.  The [Publish](.github/workflows/publish.yaml) workflow runs when a `v*` tag is pushed.
+    It calls [reusable-publish.yaml](.github/workflows/reusable-publish.yaml) for `verify` and `build`,
+    and it keeps the `npm` job.
     - The tag must be annotated and verified by GitHub.
       Its signer key must be in the `RELEASE_SIGNING_KEYS` repository variable,
       one key on each line: `SHA256:...` for an SSH key, or the fingerprint of a GPG key.
@@ -246,13 +248,20 @@ Release steps:
       gpg must report `GOODSIG`, and no bad, expired, or revoked signature.
     - The signed tag object must have the name of the pushed tag and point to the commit of the run.
       Thus, a rerun of `verify` fails if the tag now points to a different commit.
-      A rerun of only the failed `npm` job reuses `verify` and `build`, and publishes the artifact of the verified commit.
+      A rerun of only the failed `npm` job reuses the outputs and the artifact of `package`,
+      and publishes the artifact of the verified commit.
+      A rerun of a failed `build` reuses the earlier `verify` result,
+      so a fresh check of the tag and the signing-key allowlist needs a rerun of `verify`,
+      or of the whole workflow.
+      A rerun of a failed job in `package` reruns that job and the jobs that depend on it,
+      `npm` included.
     - The tag commit must be on `main` or on `vX.Y.x`.
       Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
       The version must have a changelog section.
     - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, and `npm run dist`.
-      It uploads `dist/` as an artifact.
+      This caller leaves `run-tests` unset, so the job does not run tests.
+      It uploads `dist/` as an artifact in the same run, and the `npm` job downloads it.
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
     - The `npm` job runs in the `npm` environment.
@@ -264,6 +273,7 @@ Release steps:
     - All `npm` jobs use one `publish` concurrency group with `queue: max`.
       Thus, only one publish runs at a time, and a waiting publish is not canceled.
       The `verify` and `build` jobs of different tags still run at the same time.
+      They run in `package`, which is outside the `publish` group.
     - The `npm` job selects the dist-tag inside the `publish` group, from the branch and the dist-tags on npm
       (refer to the dist-tags list below).
       `npm publish --tag` always moves the dist-tag.
@@ -305,7 +315,13 @@ Release steps:
       Trusted publishing cannot deprecate, so the maintainer runs the command with their own npm login.
       Deprecated versions still install from lockfiles and exact pins, with a warning.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
-      npm trusted publishing uses them.
+      npm trusted publishing uses the filename.
+      For `workflow_call`, npm checks the caller workflow filename,
+      not the workflow that runs `npm publish`.
+      When the called workflow runs `npm publish`,
+      the caller and the callee both need `id-token: write`.
+      Keep the `npm` job in this file, with the `npm` environment and the `publish` concurrency group
+      (refer to [ROADMAP.adoc](ROADMAP.adoc)).
 5.  The maintainer makes the GitHub Release manually.
 
 npm dist-tags:
@@ -518,14 +534,19 @@ It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `2
 
 A reusable workflow is a file `reusable-<name>.yaml` directly in `.github/workflows/`.
 GitHub Actions calls a reusable workflow only from that directory.
-Callers keep their names (`ci.yaml`, and the other workflow files).
+Callers keep their names (`ci.yaml`, `publish.yaml`, and the other workflow files).
 npm trusted publishing uses the file name `publish.yaml`.
+For `workflow_call`, npm checks that caller filename, not the workflow that runs `npm publish`.
+When the called workflow runs `npm publish`,
+the caller and the callee both need `id-token: write`.
 Cursor Fix finds Dependency Review runs by the caller file name `dependency-review.yaml`.
 
-| File                                                     | Input           | Type    | Default                  |
-| -------------------------------------------------------- | --------------- | ------- | ------------------------ |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `node-versions` | string  | `["22.x","24.x","26.x"]` |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml) | `run-tests`     | boolean | `false`                  |
+| File                                                               | Input           | Type    | Default                  |
+| ------------------------------------------------------------------ | --------------- | ------- | ------------------------ |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions` | string  | `["22.x","24.x","26.x"]` |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`     | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`     | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`  | string  | the file default         |
 
 [`reusable-cursor-review.yaml`](.github/workflows/reusable-cursor-review.yaml)
 and [`reusable-workflow-change.yaml`](.github/workflows/reusable-workflow-change.yaml) have no inputs.
@@ -536,8 +557,8 @@ The caller passes the secret by name.
 
 `node-versions` is a JSON array.
 The matrix reads it with `fromJSON`.
-When `run-tests` is `true`, the job runs `npm run test:build` after `npm run lint:build`.
-This repository leaves both inputs at their defaults,
+When `run-tests` is `true`, that job runs `npm run test:build` after `npm run lint:build`.
+This repository leaves the CI inputs at their defaults,
 so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run tests.
 
 [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml),
@@ -615,6 +636,25 @@ A future caller of these three workflows sets no concurrency group.
 The reusable jobs keep `claude-<number>`, with `queue: max`.
 The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 
+[`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) runs `verify` and `build`.
+`node-version` is the Node.js version of `build`.
+Renovate updates the `node-version` input default in `reusable-*.yaml`.
+When `run-tests` is `true`, `build` runs `npm run test:build` after `npm run lint:build`.
+This repository leaves both inputs at their defaults,
+so Publish builds with the `node-version` default
+in [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml)
+and does not run tests.
+The workflow outputs are the outputs of `verify`:
+`sha`, `name`, `version`, `branch`, `major`, and `minor`.
+`verify` reads `vars.RELEASE_SIGNING_KEYS` and `vars.RELEASE_SIGNING_GPG_KEYS`.
+A called workflow uses the `vars` of the caller, so these are not inputs.
+`build` uploads the `dist` artifact in the caller run,
+and the inline `npm` job downloads it.
+The caller keeps the `npm` job in `publish.yaml`,
+with `environment: npm` and the `publish` concurrency group.
+The `package` job has only `contents: read`.
+No job other than `npm` has `id-token: write`.
+
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
 A `./` call uses the file from the commit of the caller,
@@ -668,6 +708,8 @@ it would give `CLAUDE_CODE_OAUTH_TOKEN` to CI, Cursor Review, and Workflow Chang
 
 `environment` stays on the job in the reusable workflow.
 The caller job cannot set it, and it passes the environment secret by name.
+Publish is the exception: `environment: npm` stays on the `npm` job in `publish.yaml`,
+because that job is not a call to the reusable workflow.
 
 `github`, `vars`, and the event are those of the caller.
 
@@ -680,6 +722,8 @@ The reusable job keeps `cursor-review-<number>`.
 The Workflow Change caller sets no concurrency group.
 The reusable job keeps `workflow-change-<number>`, with `cancel-in-progress: false` and `queue: max`.
 A later push does not cancel the run that adds the `workflow-change` label.
+The Publish `package` job sets no concurrency group.
+The `publish` group stays on the `npm` job in `publish.yaml`.
 
 A change to a reusable file affects a consumer only after the consumer updates its pin.
 Workflow Change flags that update in the consumer.
