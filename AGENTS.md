@@ -295,13 +295,13 @@ Release steps:
       for up to 40 minutes.
       npm can accept a publish and show it only after its publish-time scan,
       and the next publish must select its dist-tag from the state after this one.
-      When the wait times out, the job fails.
-      Do not approve another publish until npm shows the version, then rerun the job.
+      When the wait times out, the job records that version and dist-tag, then fails.
+      The next publish waits until the registry shows both before it selects a dist-tag.
     - A rerun of the job first waits up to 5 minutes for an earlier attempt's publish to appear.
       When the version appears, the job skips the publish and writes the deprecation command.
       The wait is short, because it holds the `publish` lock, also after an attempt that failed before the publish.
       After a too-short wait, `npm publish` fails, because npm refuses a version that it already accepted.
-      The job has a 60-minute timeout.
+      The job has a 90-minute timeout.
     - After the publish, the job writes an `npm deprecate` command to the step summary.
       When the version starts a new line, the summary also names the newest version of the previous line.
       It gives the `npm dist-tag add` command that starts the LTS line of that version,
@@ -654,6 +654,7 @@ The caller keeps the `npm` job in `publish.yaml`,
 with `environment: npm` and the `publish` concurrency group.
 The `package` job has only `contents: read`.
 No job other than `npm` has `id-token: write`.
+The `npm` job also has `actions: write`, to record a pending publish after a registry timeout.
 
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
