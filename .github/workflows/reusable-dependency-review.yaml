@@ -262,9 +262,11 @@ jobs:
                       [[ "${d}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad domain: ${d}"; exit 1; }
                       rules+="\"WebFetch(domain:${d})\""$'\n'
                   done
+                  # One rule: a tool name and an optional specifier in parentheses, with no quote inside.
+                  rule_pattern='^"[A-Za-z]+(\([^"]+\))?"$'
                   while IFS= read -r line; do
                       [ -z "${line}" ] && continue
-                      [[ "${line}" =~ ^\"[A-Za-z]+\(.+\)\"$ ]] || { echo "::error::Bad tool rule: ${line}"; exit 1; }
+                      [[ "${line}" =~ ${rule_pattern} ]] || { echo "::error::Bad tool rule: ${line}"; exit 1; }
                       rules+="${line}"$'\n'
                   done <<< "${EXTRA}"
                   echo "Verification: ${verify}"
@@ -353,10 +355,12 @@ jobs:
             # A newer head (`current` is `false`) is not a failure: the run of that head reviews it.
             # `steps.claude.conclusion` is the step result: a failed Claude step (for example, a failed token setup
             # or CLI install) is a red job, not a "did not run" report with `help wanted`.
+            # `steps.tools.conclusion`: a failed tool step is a red job with its own error, not a "did not run" report.
+            # A tool step that an earlier failure skipped still gets the report.
             - name: Fail when Claude did not run
               if: >-
                   ${{ !cancelled() && steps.head.outputs.current != 'false'
-                  && steps.tools.conclusion == 'success'
+                  && steps.tools.conclusion != 'failure'
                   && steps.claude.conclusion != 'failure' && steps.claude.outputs.conclusion == '' }}
               working-directory: ${{ runner.temp }}
               env:

@@ -582,8 +582,12 @@ and it writes the same list as the verification sentence in the prompts.
 The default is `github.com`, `raw.githubusercontent.com`, `www.npmjs.com`,
 `www.typescriptlang.org`, `babeljs.io`, `gulpjs.com`, `prettier.io`, and `jestjs.io`.
 `extra-allowed-tools` adds more `--allowedTools` rules, one quoted rule on each line.
+A rule is a tool name with an optional specifier in parentheses, for example `"WebSearch"` or `"Bash(npm test)"`.
+A rule cannot have a quote inside it, so a line cannot add another argument, for example `--permission-mode`.
 The step rejects a script name, a domain, or a rule that does not match its pattern.
 An empty `verify-scripts` value is an error.
+When the step fails, the job fails without the "Claude did not run" report.
+When an earlier failure skips the step, the job still posts that report.
 The inputs reach that step through `env`.
 They do not appear directly in `run:`.
 `node-version` is the Node.js version of the job that runs Claude.
