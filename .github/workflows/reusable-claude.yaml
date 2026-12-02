@@ -1,0 +1,434 @@
+name: Claude (reusable)
+# The caller sets the events.
+# Take requests only from `issues` and `issue_comment`.
+# No `pull_request_review` or `pull_request_review_comment` trigger:
+# those events run the workflow file of the PR's merge ref, and their default checkout is that merge.
+on:
+    workflow_call:
+        inputs:
+            package-name:
+                description: The npm package name, for example `@perfective/build`.
+                type: string
+                required: true
+            verify-scripts:
+                description: The npm scripts that Claude can run to verify a change, separated by spaces.
+                type: string
+                default: 'lint lint:build dist'
+            extra-allowed-tools:
+                description: More --allowedTools rules, one quoted rule on each line.
+                type: string
+                default: ''
+            webfetch-domains:
+                description: The WebFetch domains, separated by spaces.
+                type: string
+                default: >-
+                    github.com raw.githubusercontent.com www.npmjs.com www.typescriptlang.org
+                    babeljs.io gulpjs.com prettier.io jestjs.io
+            node-version:
+                description: The Node.js version of the job that runs Claude.
+                type: string
+                default: '26.13.1'
+            model:
+                description: The Claude model.
+                type: string
+                default: 'claude-opus-5-5'
+        secrets:
+            CLAUDE_CODE_OAUTH_TOKEN:
+                description: The Claude GitHub App token. The caller passes it by name.
+                required: true
+
+jobs:
+    # The lock for this work: the issue number for an issue, or for a PR that Claude opened for an issue
+    # (its branch is `feature/issue-<number>-...`); the PR number for any other PR.
+    # This job runs before the lock: it reads only what a run in the lock cannot change
+    # (the event, and the author and the branch of the PR). The `claude` job finds the issue PR after it gets the lock.
+    resolve:
+        name: Find the work to lock
+        # Start on an `@claude` mention or the `claude` label from a maintainer.
+        # The job checks the author's role itself, before any step runs repository code;
+        # the action checks write access again.
+        # Release issues and Publish PRs are handled by `publish-pr.yaml`.
+        # Skip an issue labeled `release`, or titled `Release <package-name> v...`,
+        # and a PR titled `Publish v...`, so the two workflows do not both start.
+        if: >-
+            (github.event_name == 'issues'
+                && !contains(github.event.issue.labels.*.name, 'release')
+                && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name))
+                && (github.event.action == 'labeled' && github.event.label.name == 'claude'
+                    || contains(github.event.issue.body, '@claude')
+                    && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)))
+            || (github.event_name == 'issue_comment'
+                && !contains(github.event.issue.labels.*.name, 'release')
+                && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name))
+                && !(github.event.issue.pull_request && startsWith(github.event.issue.title, 'Publish v'))
+                && contains(github.event.comment.body, '@claude')
+                && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            lock: ${{ steps.lock.outputs.lock }}
+            # A PR that Claude opened for an issue, from a branch in this repository (empty otherwise).
+            claude-pr: ${{ steps.lock.outputs.claude-pr }}
+            # A PR from a fork: `allow_fork_prs` refuses it, and the action stops without a `conclusion` output.
+            fork: ${{ steps.lock.outputs.fork }}
+        permissions:
+            pull-requests: read
+
+        steps:
+            - name: Find the lock
+              id: lock
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.issue.number }}
+                  IS_PR: >-
+                      ${{ github.event.issue.pull_request && 'true' || 'false' }}
+              run: |
+                  set -euo pipefail
+                  lock="${NUMBER}"
+                  claude_pr=
+                  fork=false
+                  if [ "${IS_PR}" = "true" ]; then
+                      pull="$(gh api "/repos/${REPO}/pulls/${NUMBER}")"
+                      # A deleted fork has no `head.repo`, and it counts as a fork.
+                      fork="$(jq -r --arg repo "${REPO}" '.head.repo.full_name != $repo' <<<"${pull}")"
+                      if [ "${fork}" = "true" ]; then
+                          echo "::notice::PR #${NUMBER} is from a fork, so Claude does not run on it."
+                      fi
+                      issue="$(jq -r --arg repo "${REPO}" '
+                          select(.user.login == "claude[bot]" and .head.repo.full_name == $repo)
+                          | .head.ref
+                          | capture("^feature/issue-(?<issue>[0-9]+)-").issue' <<<"${pull}")"
+                      if [ -n "${issue}" ]; then
+                          lock="${issue}"
+                          claude_pr="${NUMBER}"
+                      fi
+                  fi
+                  {
+                      echo "lock=${lock}"
+                      echo "claude-pr=${claude_pr}"
+                      echo "fork=${fork}"
+                  } >> "${GITHUB_OUTPUT}"
+
+    claude:
+        name: Work on the issue or PR
+        needs: resolve
+        if: needs.resolve.outputs.fork != 'true'
+        # One writer per issue or PR at a time (with the PR that Claude opened for the issue); a newer request waits.
+        # Cursor Fix and Dependency Review use the same group, so they never write to the same branch together.
+        concurrency:
+            group: claude-${{ needs.resolve.outputs.lock }}
+            cancel-in-progress: false
+            # Keep every pending job (up to 100, in the order they started waiting).
+            # The default queue keeps one, so a third job in the group would cancel the waiting one.
+            # Every job in a `claude-<number>` group needs it: a job with the default queue cancels the pending ones.
+            queue: max
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        permissions:
+            contents: write # Push the work branch
+            pull-requests: write # Open and update the PR
+            issues: write # Update the tracking comment
+            id-token: write # Claude GitHub App token (its pushes trigger CI, unlike GITHUB_TOKEN)
+            actions: read # Read the CI results of the PR
+        env:
+            # npm runs no lifecycle scripts, also in the npm commands that Claude runs:
+            # the job has write tokens, and only the optional macOS `fsevents` has an install script.
+            npm_config_ignore_scripts: 'true'
+
+        steps:
+            # In the lock: a run that waited behind another run on the same issue sees the PR that run opened.
+            # Before the lock, two quick requests on a new issue both found no PR,
+            # and the second one made another `feature/issue-<number>-...` branch and PR.
+            - name: Find the open PR of the issue
+              id: issue-pr
+              if: ${{ !github.event.issue.pull_request }}
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.issue.number }}
+              run: |
+                  set -euo pipefail
+                  # On an issue, the action checks out `main` and starts a new branch:
+                  # it cannot work on the branch of a PR that Claude already opened for the issue.
+                  # Then Claude does not commit, and asks for the request on the PR instead.
+                  pr="$(gh api --paginate "/repos/${REPO}/pulls?state=open&per_page=100" \
+                      | jq -rs --arg repo "${REPO}" --arg prefix "feature/issue-${NUMBER}-" '
+                          [.[][]
+                              | select(.user.login == "claude[bot]"
+                                  and .head.repo.full_name == $repo
+                                  and (.head.ref | startswith($prefix)))
+                              | .number]
+                          | max // empty')"
+                  if [ -n "${pr}" ]; then
+                      note="Issue #${NUMBER} already has an open PR, #${pr}, and this run is on the issue,"
+                      note="${note} so it cannot work on that PR branch. Do not commit or push."
+                      note="${note} Answer on the issue, and ask the maintainer to repeat the request"
+                      note="${note} as an @claude comment on PR #${pr}, where the workflow checks out its branch."
+                      # Single quotes: the note has no single quotes.
+                      claude_args="--disallowedTools mcp__github_file_ops__commit_files"
+                      claude_args="${claude_args} mcp__github_file_ops__delete_files"
+                      claude_args="${claude_args} --append-system-prompt '${note}'"
+                      echo "claude-args=${claude_args}" >> "${GITHUB_OUTPUT}"
+                  fi
+
+            # On a Renovate PR, check out its head, so the installed dependencies match the PR's lockfile.
+            # The Dependency Dashboard is a Renovate issue, not a PR, so it has no `refs/pull/<n>/head`.
+            # Other runs install from the default branch, named explicitly (an empty `ref` checks out the ref
+            # of the event, which is the PR's merge for a PR event): the PR code of other authors never runs
+            # before the action.
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: >-
+                      ${{ github.event.issue.pull_request && github.event.issue.user.login == 'renovate[bot]'
+                      && format('refs/pull/{0}/head', github.event.issue.number)
+                      || github.event.repository.default_branch }}
+                  fetch-depth: 0
+                  # Keep the job token out of `.git/config`, so install scripts cannot read it there.
+                  # The Claude action sets its own git credentials when it starts, after the install.
+                  persist-credentials: false
+
+            - name: Setup Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: ${{ inputs.node-version }}
+
+            # Renovate can push a lockfile that `npm ci` rejects; `npm install` then fixes it.
+            # When both fail (for example, a peer dependency conflict), the job goes on,
+            # so Claude reports the error instead of the job stopping before Claude starts.
+            - name: Install dependencies
+              id: install
+              run: |
+                  # Run npm with an allowlist of variables, not the environment of the step.
+                  # The job has `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
+                  # and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the App token.
+                  # `env -i` also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
+                  isolated_npm() {
+                      env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
+                  }
+                  if isolated_npm ci --ignore-scripts || isolated_npm install --ignore-scripts; then
+                      echo "note=The dependencies are installed." >> "${GITHUB_OUTPUT}"
+                      echo "failed=false" >> "${GITHUB_OUTPUT}"
+                  else
+                      echo "::warning::npm could not install the dependencies. Claude reports the error."
+                      note="Both \`npm ci\` and \`npm install\` failed, so the dependencies are not installed,"
+                      note="${note} and lint and the build cannot run."
+                      note="${note} Do not commit anything in this run, \`package-lock.json\` included:"
+                      note="${note} the commit tools are off, and any other instruction to commit does not apply."
+                      note="${note} Run \`npm install\` to see the error, and report it as **NEEDS HUMAN**"
+                      note="${note} with what has to change first"
+                      note="${note} (for example, a peer dependency that needs another update to land first)."
+                      note="${note} Do not work around it with \`--force\` or \`--legacy-peer-deps\`."
+                      {
+                          echo "note=${note}"
+                          echo "failed=true"
+                          # Without the commit tools, no instruction in the prompt or the skill can commit.
+                          # The note also goes into the system prompt (the Claude workflow has no prompt input).
+                          # Single quotes: the note has backticks and no single quotes.
+                          echo "claude-args=--disallowedTools mcp__github_file_ops__commit_files" \
+                              "mcp__github_file_ops__delete_files --append-system-prompt '${note}'"
+                      } >> "${GITHUB_OUTPUT}"
+                  fi
+
+            # The inputs come from the pinned caller, not from the event.
+            # They go through `env`. This step checks them before they become tool rules.
+            # `rules` is the `npm run` and `WebFetch` lines. `verify` is the sentence for the prompts.
+            - name: Build the tool rules
+              id: tools
+              env:
+                  SCRIPTS: ${{ inputs.verify-scripts }}
+                  EXTRA: ${{ inputs.extra-allowed-tools }}
+                  DOMAINS: ${{ inputs.webfetch-domains }}
+                  MODEL: ${{ inputs.model }}
+              run: |
+                  set -euo pipefail
+                  # `set -f`: a wildcard must reach the check, not a file name in the checkout.
+                  set -f
+                  # Letters, digits, `.`, and `-`, then an optional `[1m]`.
+                  # A space would become another `claude_args` flag.
+                  model_pattern='^[a-z0-9.-]+(\[1m\])?$'
+                  [[ "${MODEL}" =~ ${model_pattern} ]] || { echo "::error::Bad model: ${MODEL}"; exit 1; }
+                  rules=
+                  names=()
+                  for s in ${SCRIPTS}; do
+                      [[ "${s}" =~ ^[a-z0-9:_-]+$ ]] || { echo "::error::Bad script name: ${s}"; exit 1; }
+                      rules+="\"Bash(npm run ${s})\""$'\n'
+                      names+=("${s}")
+                  done
+                  if [ "${#names[@]}" -eq 0 ]; then
+                      echo "::error::verify-scripts is empty."
+                      exit 1
+                  fi
+                  verify="Verify with"
+                  i=0
+                  for s in "${names[@]}"; do
+                      i=$((i + 1))
+                      if [ "${i}" -eq 1 ]; then
+                          verify="${verify} \`npm run ${s}\`"
+                      else
+                          verify="${verify}, \`npm run ${s}\`"
+                      fi
+                  done
+                  verify="${verify}."
+                  for d in ${DOMAINS}; do
+                      [[ "${d}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad domain: ${d}"; exit 1; }
+                      rules+="\"WebFetch(domain:${d})\""$'\n'
+                  done
+                  # One quoted rule. A built-in name may have a specifier in parentheses, with no quote inside.
+                  # An MCP rule is the exact name `mcp__<server>__<tool>`, with no specifier.
+                  rule_pattern='^"[A-Za-z]+(\([^"]+\))?"$'
+                  mcp_pattern='^"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+"$'
+                  while IFS= read -r line; do
+                      [ -z "${line}" ] && continue
+                      [[ "${line}" =~ ${rule_pattern} ]] || [[ "${line}" =~ ${mcp_pattern} ]] \
+                          || { echo "::error::Bad tool rule: ${line}"; exit 1; }
+                      rules+="${line}"$'\n'
+                  done <<< "${EXTRA}"
+                  echo "Verification: ${verify}"
+                  delimiter="rules_$(openssl rand -hex 8)"
+                  {
+                      echo "model=${MODEL}"
+                      echo "rules<<${delimiter}"
+                      printf '%s' "${rules}"
+                      echo "${delimiter}"
+                      echo "verify<<${delimiter}"
+                      printf '%s\n' "${verify}"
+                      echo "${delimiter}"
+                  } >> "${GITHUB_OUTPUT}"
+
+            - name: Run Claude Code
+              id: claude
+              uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  label_trigger: claude
+                  # The action default is 'true'. A mention on a fork PR must not check out fork code
+                  # in a job that has the Claude App token.
+                  allow_fork_prs: 'false'
+                  # The action denies npm commands on PRs whose author has no write access, bots included.
+                  # Allow them on Renovate PRs and on the PRs Claude opened for issues:
+                  # their branches live in this repository, and CI already runs the verification scripts on them.
+                  # PRs from outside contributors keep the restriction.
+                  restrict_untrusted_prs: >-
+                      ${{ (github.event.issue.pull_request && github.event.issue.user.login == 'renovate[bot]'
+                      || needs.resolve.outputs.claude-pr != '')
+                      && 'false' || 'true' }}
+                  # Issue branches follow the feature branch rule in `AGENTS.md`:
+                  # the action appends `issue-<number>-<timestamp>`, so they are `feature/issue-<number>-...`.
+                  # Do not make a branch named `feature`: git cannot keep it next to `feature/...` branches.
+                  branch_prefix: feature/
+                  # `main` requires signed commits: commit through the GitHub API, so GitHub signs the commits.
+                  use_commit_signing: true
+                  # No merge or rebase: those commits cannot go through the signed-commit tool.
+                  # No local commit or push either: they are unsigned, and `main` requires signed commits.
+                  # On an issue with an open Claude PR, the first step also takes away the commit tools.
+                  # An install failure takes away the commit tools and says what to report (empty otherwise).
+                  # `--permission-mode default`: only the allowed tools run, and the headless run denies the others.
+                  # The action default is auto mode, where a safety review can pass a tool that no rule covers.
+                  claude_args: |
+                      --model ${{ steps.tools.outputs.model }}
+                      --permission-mode default
+                      ${{ steps.issue-pr.outputs.claude-args }}
+                      ${{ steps.install.outputs.claude-args }}
+                      --allowedTools
+                      "Edit(./**)"
+                      "Write(./**)"
+                      "Bash(npm install)"
+                      "Bash(npm outdated)"
+                      "Bash(npm ls:*)"
+                      "Bash(npm view:*)"
+                      ${{ steps.tools.outputs.rules }}
+                      "Bash(git status:*)"
+                      "Bash(git branch --show-current)"
+                      "Bash(git log:*)"
+                      "Bash(git diff:*)"
+                      "Bash(git show:*)"
+                      "Bash(gh issue view:*)"
+                      "Bash(gh pr view:*)"
+                      "Bash(gh pr diff:*)"
+                      "Bash(gh pr list:*)"
+                      "Bash(gh pr edit ${{ github.event.issue.number }} --add-label 'help wanted')"
+                      "Bash(gh pr edit ${{ github.event.issue.number }} --remove-label 'help wanted')"
+                      "Bash(gh pr create:*)"
+                      "Bash(gh release view:*)"
+                      --disallowedTools
+                      "Bash(gh pr review:*)"
+                      "Bash(git merge:*)"
+                      "Bash(git rebase:*)"
+                      "Bash(git pull:*)"
+                      "Bash(git commit:*)"
+                      "Bash(git push:*)"
+
+            # The action reports success even when Claude did not run, for example when the workflow files
+            # of a PR's test merge differ from the default branch (the Claude GitHub App refuses to run then).
+            # Claude sets `conclusion` only when it ran: fail the job, so a skipped review is not a green check.
+            # `!cancelled()`: an earlier failed step also skips Claude, and it needs the same report.
+            # `steps.claude.conclusion` is the step result: a failed Claude step (for example, a failed token setup
+            # or CLI install) is a red job, not a "did not run" report with `help wanted`.
+            # `steps.tools.conclusion`: a failed tool step is a red job with its own error, not a "did not run" report.
+            # A tool step that an earlier failure skipped still gets the report.
+            - name: Fail when Claude did not run
+              if: >-
+                  ${{ !cancelled() && steps.tools.conclusion != 'failure'
+                  && steps.claude.conclusion != 'failure' && steps.claude.outputs.conclusion == '' }}
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.issue.number }}
+                  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+              run: |
+                  set -euo pipefail
+                  gh issue comment "${NUMBER}" --body "$(printf '%s\n\n%s\n%s\n%s\n' \
+                      "Claude did not run (${RUN})." \
+                      'If the log says "Workflow validation failed", the workflow files differ from `main`.' \
+                      'For a PR, update its branch, then ask again.' \
+                      'Otherwise, check the first failed step in the log.')"
+                  echo "::error::Claude did not run. See the workflow log of the Claude step."
+                  exit 1
+
+            # Issue PRs are ready for review: whatever `gh pr create` made, this step marks the PR ready,
+            # including when the Claude step did not succeed. `gh pr ready` uses this job's token.
+            - name: Mark the issue PR ready for review
+              if: ${{ !cancelled() }}
+              working-directory: ${{ runner.temp }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  REPO: ${{ github.repository }}
+                  NUMBER: ${{ github.event.issue.number }}
+                  IS_PR: >-
+                      ${{ github.event.issue.pull_request && 'true' || 'false' }}
+              run: |
+                  set -euo pipefail
+                  # The PR itself, or the open PR from the issue branch (`feature/issue-<number>-...`).
+                  # Only PRs that Claude opened from a branch in this repository.
+                  if [ "${IS_PR}" = "true" ]; then
+                      pr="$(gh api "/repos/${REPO}/pulls/${NUMBER}" \
+                          | jq -r --arg repo "${REPO}" '
+                              select(.state == "open"
+                                  and .user.login == "claude[bot]"
+                                  and .head.repo.full_name == $repo
+                                  and (.head.ref | startswith("feature/issue-")))
+                              | .number')"
+                  else
+                      pr="$(gh api --paginate "/repos/${REPO}/pulls?state=open&per_page=100" \
+                          | jq -rs --arg repo "${REPO}" --arg prefix "feature/issue-${NUMBER}-" '
+                              [.[][]
+                                  | select(.user.login == "claude[bot]"
+                                      and .head.repo.full_name == $repo
+                                      and (.head.ref | startswith($prefix)))
+                                  | .number]
+                              | max // empty')"
+                  fi
+                  if [ -z "${pr}" ]; then
+                      echo "No PR that Claude opened for an issue."
+                      exit 0
+                  fi
+                  if [ "$(gh api "/repos/${REPO}/pulls/${pr}" --jq '.draft')" = "true" ]; then
+                      gh pr ready "${pr}"
+                      echo "Marked PR #${pr} ready for review."
+                  fi
