@@ -546,7 +546,7 @@ Cursor Fix finds Dependency Review runs by the caller file name `dependency-revi
 | [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions` | string  | `["22.x","24.x","26.x"]` |
 | [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`     | boolean | `false`                  |
 | [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`     | boolean | `false`                  |
-| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`  | string  | `26.13.1`                |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`  | string  | the file default         |
 
 [`reusable-cursor-review.yaml`](.github/workflows/reusable-cursor-review.yaml)
 and [`reusable-workflow-change.yaml`](.github/workflows/reusable-workflow-change.yaml) have no inputs.
@@ -638,10 +638,12 @@ The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 
 [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) runs `verify` and `build`.
 `node-version` is the Node.js version of `build`.
-Renovate updates an exact `x.y.z` `workflow_call` input default in `reusable-*.yaml`.
+Renovate updates the `node-version` input default in `reusable-*.yaml`.
 When `run-tests` is `true`, `build` runs `npm run test:build` after `npm run lint:build`.
 This repository leaves both inputs at their defaults,
-so Publish builds with Node.js `26.13.1` and does not run tests.
+so Publish builds with the `node-version` default
+in [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml)
+and does not run tests.
 The workflow outputs are the outputs of `verify`:
 `sha`, `name`, `version`, `branch`, `major`, and `minor`.
 `verify` reads `vars.RELEASE_SIGNING_KEYS` and `vars.RELEASE_SIGNING_GPG_KEYS`.
