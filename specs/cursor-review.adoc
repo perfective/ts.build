@@ -90,7 +90,12 @@ Thus, the selected design posts the mention as the maintainer.
 |Component |Purpose
 
 |`.github/workflows/cursor-review.yaml`
+|The caller. It starts on `pull_request_target` and calls `reusable-cursor-review.yaml`.
+It passes `CURSOR_REVIEW_TOKEN` by name.
+
+|`.github/workflows/reusable-cursor-review.yaml`
 |Posts one `@cursoragent review` comment for each PR head, then waits for Cursor to acknowledge it.
+The job keeps `environment: cursor-review` and the `cursor-review-<number>` concurrency group.
 
 |`CURSOR_REVIEW_TOKEN`
 |The maintainer's fine-grained personal access token. The workflow posts the comment with it.
@@ -106,7 +111,13 @@ It is not `alwaysApply`, so it does not affect `@cursoragent` edit requests.
 |The rules that Cursor reviews against, and the Review focus convention.
 
 |`.github/workflows/workflow-change.yaml`
+|The caller. It starts on each `pull_request_target` and calls `reusable-workflow-change.yaml`.
+It has no `paths` filter.
+
+|`.github/workflows/reusable-workflow-change.yaml`
 |Labels and fails each PR that changes a workflow or the agent configuration (refer to <<security>>).
+A head that changes no watched file passes.
+`watched_path` in that file is the only list of watched paths.
 |===
 
 === Flow
@@ -131,7 +142,7 @@ The `cursor-review-<number>` concurrency group cancels a waiting request when a 
 
 === The review request comment
 
-The text is in `cursor-review.yaml`, in the step "Post @cursoragent review once for the head".
+The text is in `reusable-cursor-review.yaml`, in the step "Post @cursoragent review once for the head".
 The workflow runs from `main`, so a change to the text takes effect only after it is merged.
 
 [source,text]
@@ -200,10 +211,15 @@ The token is a secret of the `cursor-review` environment, and the environment al
 
 === The job
 
-* `pull_request_target` runs the workflow file from `main`, and it can give the job a `GITHUB_TOKEN` with write access.
+* `pull_request_target` runs the caller from the default branch,
+  also when the pull request targets a feature or backport branch,
+  and it can give the job a `GITHUB_TOKEN` with write access.
+  The `./` call uses `reusable-cursor-review.yaml` from that same commit.
   Thus, the job limits that token, and it never checks out or runs PR code:
-** The workflow sets `permissions: {}`.
-** The job gives `GITHUB_TOKEN` only `issues: read` and `pull-requests: read`, to read the comments.
+** The caller and the reusable workflow set `permissions: {}`.
+** The caller job grants `issues: read` and `pull-requests: read`.
+   The reusable job sets the same permissions, and it cannot raise them.
+** The caller passes only `CURSOR_REVIEW_TOKEN`.
 ** The job posts its one comment with `CURSOR_REVIEW_TOKEN`, not with `GITHUB_TOKEN`.
 * Only the PR number, the head SHA, and the repository go into the script, through `env`.
   The PR title, body, and branch name are never used.
@@ -218,7 +234,8 @@ Two controls limit this:
 * Few actors can push workflow changes.
   In `ts.build`, the GitHub Apps with `workflows: write` are `renovate`, `claude`, and `cursor`.
   The Codex connector also has `workflows: write`, and it stays only on `eslint-config` until its rollout.
-* Workflow Change (`workflow-change.yaml`) labels each PR that changes `.github/workflows/**`
+* Workflow Change (`workflow-change.yaml` calls `reusable-workflow-change.yaml`)
+  labels each PR that changes `.github/workflows/**`
   or the agent configuration (`.claude/**`, `.agents/**`, `.cursor/**`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`,
   and `renovate.json`) or `.github/CODEOWNERS`, and fails.
   If nobody expected the change, rotate the secrets.
@@ -300,14 +317,60 @@ Do these steps in each repository that gets the Cursor review.
 . Set the name to `CURSOR_REVIEW_TOKEN`, and paste the token.
 . Do not add the token as a repository secret or an organization secret.
 
-=== 4. Add the files
+=== 4. Add the callers
 
-Copy these files from `ts.build`, and change the repository-specific text:
+The `cursor-review` environment and `CURSOR_REVIEW_TOKEN` stay in the repository that calls the workflow.
+Do not copy the secret from `ts.build`.
 
-. `.github/workflows/cursor-review.yaml`.
-  In the comment text, change the skill name in "plus the issue scope or the `update-dependency` skill"
-  if the repository has other skills.
-. `.github/workflows/workflow-change.yaml`.
+Add `.github/workflows/cursor-review.yaml`.
+Pin the reusable workflow to a full commit SHA and a version comment,
+and pass `CURSOR_REVIEW_TOKEN` by name:
+
+[source,yaml]
+----
+name: Cursor Review
+on:
+    pull_request_target:
+        types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+    request:
+        permissions:
+            issues: read
+            pull-requests: read
+        uses: perfective/ts.build/.github/workflows/reusable-cursor-review.yaml@<full SHA> # vX.Y.Z
+        secrets:
+            CURSOR_REVIEW_TOKEN: ${{ secrets.CURSOR_REVIEW_TOKEN }}
+----
+
+The request text is in `reusable-cursor-review.yaml`.
+It is the same for each caller.
+
+Add `.github/workflows/workflow-change.yaml` the same way.
+The caller has no `paths` filter and passes no secrets:
+
+[source,yaml]
+----
+name: Workflow Change
+on:
+    pull_request_target:
+        types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+    flag:
+        permissions:
+            contents: read
+            pull-requests: write
+            issues: write
+        uses: perfective/ts.build/.github/workflows/reusable-workflow-change.yaml@<full SHA> # vX.Y.Z
+----
+
+Also copy these files from `ts.build`, and change the repository-specific text:
+
 . `.cursor/rules/pr-review.mdc`, with `alwaysApply: false`.
 . These sections of `AGENTS.md`, with the repository-specific text changed:
 ** "Code Review Rules": the comment tells Cursor to review against this section.
@@ -315,7 +378,8 @@ Copy these files from `ts.build`, and change the repository-specific text:
 ** "Workflow Change", "Concurrency", and "Reviewer signatures".
 
 Merge these files in one PR.
-The workflows run from `main`, so they do not run on that PR.
+The workflows run from the default branch, also when the pull request targets another branch,
+so they do not run on that PR.
 
 === 5. Verify
 
@@ -398,11 +462,12 @@ If Cursor answered the request late, Cursor was slow, and the account is not the
 If the comment is a summary for an earlier head, Cursor ignored the request: check the account as in the row above.
 To request again, delete the request comment and rerun the job, or push a new head.
 
-|No "Request the Cursor review" check
+|No "request / Request the Cursor review" check
 |The PR is from a fork, `cursor[bot]` pushed the head, or the workflow is not on `main` yet.
 
-|"Flag workflow changes" fails
-|This is expected on a PR that changes a workflow. Examine the change.
+|"flag / Flag workflow changes" fails
+|This is expected on a PR that changes a watched file. Examine the change.
+A PR that changes no watched file passes.
 |===
 
 
@@ -413,7 +478,7 @@ To request again, delete the request comment and rerun the job, or push a new he
   An expired token gives a red check on each PR.
 * **Cursor usage.** Each PR head uses one review from the included Cursor usage.
   Drafts are reviewed too, so a draft with many pushes uses more usage.
-* **Changes to the comment text.** Change the text only in `cursor-review.yaml`, and never add `@claude`.
+* **Changes to the comment text.** Change the text only in `reusable-cursor-review.yaml`, and never add `@claude`.
 * **Claude subprocess scrub.** Do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in the Claude jobs
   (refer to "Workflows" in `AGENTS.md`).
 * **Token leak.** If the token leaks, revoke it at once.
@@ -624,8 +689,9 @@ after the round marker, waits for the maintainer or for the next head.
 
 == Related files
 
-* `.github/workflows/cursor-review.yaml`, `.github/workflows/cursor-fix.yaml`,
-  and `.github/workflows/workflow-change.yaml`.
+* `.github/workflows/cursor-review.yaml`, `.github/workflows/reusable-cursor-review.yaml`,
+  `.github/workflows/cursor-fix.yaml`, `.github/workflows/workflow-change.yaml`,
+  and `.github/workflows/reusable-workflow-change.yaml`.
 * `.cursor/rules/pr-review.mdc`.
 * `AGENTS.md`: "Cursor Review", "Workflow Change", "Concurrency", "Reviewer signatures", and "Code Review Rules".
 * `ROADMAP.adoc`: "Automated PR review".
