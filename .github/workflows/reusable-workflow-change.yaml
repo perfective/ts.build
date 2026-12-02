@@ -166,12 +166,17 @@ jobs:
                               "and none are workflow or agent configuration files."
                           exit 0
                       fi
-                      # The listed commits edited a watched path. The head is clean when that path
-                      # matches the merge base, including an edit that a later commit restored.
+                      # The listed commits edited a watched path.
+                      # The three-dot compare diffs the head with its merge base, not the base branch tip.
+                      # The head is clean when every watched path matches `merge_base_commit.sha`
+                      # from this compare response, including an edit that a later commit restored.
                       # This exit does not remove a label from an earlier run.
                       if [ -z "${lookup_error}" ] && [ -n "${touching}" ]; then
-                          if ! base_commit="$(gh api "/repos/${REPO}/git/commits/${BASE_SHA}")"; then
-                              lookup_error="/repos/${REPO}/git/commits/${BASE_SHA}"
+                          merge_base="$(printf '%s' "${first}" | jq -r '.merge_base_commit.sha // empty')"
+                          if [ -z "${merge_base}" ]; then
+                              lookup_error="${compare_url}&page=1 (no merge_base_commit.sha)"
+                          elif ! base_commit="$(gh api "/repos/${REPO}/git/commits/${merge_base}")"; then
+                              lookup_error="/repos/${REPO}/git/commits/${merge_base}"
                           elif ! head_commit="$(gh api "/repos/${REPO}/git/commits/${HEAD_SHA}")"; then
                               lookup_error="/repos/${REPO}/git/commits/${HEAD_SHA}"
                           else
@@ -201,7 +206,7 @@ jobs:
                                       lookup_error="/repos/${REPO}/git/trees/${head_tree}?recursive=1"
                                   elif cmp -s watched-base.txt watched-head.txt; then
                                       echo "PR #${NUMBER} at ${HEAD_SHA} changes ${file_count} or more files."
-                                      echo "Every watched path matches at the merge base ${BASE_SHA}" \
+                                      echo "Every watched path matches at the merge base ${merge_base}" \
                                           "and the event head."
                                       echo "An earlier commit edited a watched path and a later commit restored it."
                                       exit 0

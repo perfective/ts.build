@@ -1014,7 +1014,9 @@ The maintainer must examine each of these changes.
   At 300 files, the job reads the files of each commit on the event head.
   When those lists are complete and none are watched, the job passes.
   When a commit edits a watched path and a later commit restores it,
-  the job passes if every watched path matches at the merge base and the event head.
+  the job passes if every watched path matches the merge base from the compare response
+  (`merge_base_commit.sha`) and the event head.
+  It does not compare those paths with the tip of the base branch.
   That pass does not remove a label an earlier run applied.
   When a commit lists 3000 files, or the pull request has more commits than the job reads,
   and the head was not shown to match the merge base,
