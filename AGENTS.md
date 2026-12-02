@@ -250,7 +250,11 @@ Release steps:
       Thus, a rerun of `verify` fails if the tag now points to a different commit.
       A rerun of only the failed `npm` job reuses the outputs and the artifact of `package`,
       and publishes the artifact of the verified commit.
-      A rerun of a failed job in `package` runs the jobs of the reusable workflow again.
+      A rerun of a failed `build` reuses the earlier `verify` result,
+      so a fresh check of the tag and the signing-key allowlist needs a rerun of `verify`,
+      or of the whole workflow.
+      A rerun of a failed job in `package` reruns that job and the jobs that depend on it,
+      `npm` included.
     - The tag commit must be on `main` or on `vX.Y.x`.
       Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
@@ -311,9 +315,12 @@ Release steps:
       Trusted publishing cannot deprecate, so the maintainer runs the command with their own npm login.
       Deprecated versions still install from lockfiles and exact pins, with a warning.
     - Do not change the filename `publish.yaml` or the environment name `npm`.
-      npm trusted publishing uses them.
-      Keep the `npm` job in this file, with the `npm` environment and the `publish` concurrency group,
-      until npm confirms how it checks a reusable workflow
+      npm trusted publishing uses the filename.
+      For `workflow_call`, npm checks the caller workflow filename,
+      not the workflow that runs `npm publish`.
+      When the called workflow runs `npm publish`,
+      the caller and the callee both need `id-token: write`.
+      Keep the `npm` job in this file, with the `npm` environment and the `publish` concurrency group
       (refer to [ROADMAP.adoc](ROADMAP.adoc)).
 5.  The maintainer makes the GitHub Release manually.
 
@@ -528,7 +535,10 @@ It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `2
 A reusable workflow is a file `reusable-<name>.yaml` directly in `.github/workflows/`.
 GitHub Actions calls a reusable workflow only from that directory.
 Callers keep their names (`ci.yaml`, `publish.yaml`, and the other workflow files).
-npm trusted publishing uses the file name `publish.yaml` and the `npm` job in that file.
+npm trusted publishing uses the file name `publish.yaml`.
+For `workflow_call`, npm checks that caller filename, not the workflow that runs `npm publish`.
+When the called workflow runs `npm publish`,
+the caller and the callee both need `id-token: write`.
 Cursor Fix finds Dependency Review runs by the caller file name `dependency-review.yaml`.
 
 | File                                                               | Input           | Type    | Default                  |
@@ -628,6 +638,7 @@ The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 
 [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) runs `verify` and `build`.
 `node-version` is the Node.js version of `build`.
+Renovate updates an exact `x.y.z` `workflow_call` input default in `reusable-*.yaml`.
 When `run-tests` is `true`, `build` runs `npm run test:build` after `npm run lint:build`.
 This repository leaves both inputs at their defaults,
 so Publish builds with Node.js `26.13.1` and does not run tests.

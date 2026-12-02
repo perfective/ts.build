@@ -65,6 +65,11 @@ before investing in a controller.
   Perfective wants the manifest pin bumped too → use `bump`.
 * Squash-merge commit messages default to the PR title;
   always edit them to Perfective verbs before confirming the squash.
+* A regex manager reads an exact `x.y.z` `workflow_call` input default
+  in `.github/workflows/reusable-*.yaml` as the `node` dependency
+  (`node-version` datasource, `node` versioning).
+  Those updates use the weekly GitHub Actions schedule,
+  the 3-day wait, and the `github-actions-` branch prefix.
 
 
 == End-state architecture

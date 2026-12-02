@@ -4,8 +4,9 @@ on:
         tags:
             - 'v*'
 
-# npm trusted publishing is bound to this file name (`publish.yaml`) and to the `npm` job in it.
-# It is not confirmed whether npm checks the caller or the reusable workflow, so the job stays here.
+# For `workflow_call`, npm checks the caller workflow filename, not the workflow that runs `npm publish`.
+# When the called workflow runs `npm publish`, the caller and the callee both need `id-token: write`.
+# The `npm` job stays in this file.
 permissions: {}
 
 jobs:
