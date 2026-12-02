@@ -620,8 +620,10 @@ jobs:
                   set -euo pipefail
                   # `set -f`: a wildcard must reach the check, not a file name in the checkout.
                   set -f
-                  # Letters, digits, `.`, and `-`. A space would become another `claude_args` flag.
-                  [[ "${MODEL}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad model: ${MODEL}"; exit 1; }
+                  # Letters, digits, `.`, and `-`, then an optional `[1m]`.
+                  # A space would become another `claude_args` flag.
+                  model_pattern='^[a-z0-9.-]+(\[1m\])?$'
+                  [[ "${MODEL}" =~ ${model_pattern} ]] || { echo "::error::Bad model: ${MODEL}"; exit 1; }
                   rules=
                   names=()
                   for s in ${SCRIPTS}; do

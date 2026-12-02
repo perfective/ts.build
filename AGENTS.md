@@ -594,8 +594,9 @@ In Cursor Fix, a failed tool-rule step does not record the fix round.
 The inputs reach that step through `env`.
 They do not appear directly in `run:`.
 `node-version` is the Node.js version of the job that runs Claude.
-`model` matches `^[a-z0-9.-]+$`.
-The step checks it, and its output is the `--model` argument.
+`model` matches `^[a-z0-9.-]+(\[1m\])?$`.
+The optional `[1m]` suffix requests the 1 million token context window.
+The step checks the value, and its output is the `--model` argument.
 
 Each of the three files declares the secret `CLAUDE_CODE_OAUTH_TOKEN` with `required: true`.
 The caller passes it by name.
