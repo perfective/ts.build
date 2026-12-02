@@ -1,6 +1,7 @@
 name: Cursor Review
 on:
-    # `pull_request_target` runs this file from the base branch,
+    # `pull_request_target` runs this file from the default branch,
+    # also when the pull request targets a feature or backport branch,
     # so a PR cannot change the request or read the token.
     # The called job never checks out or runs PR code.
     pull_request_target:

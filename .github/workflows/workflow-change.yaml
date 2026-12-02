@@ -1,6 +1,8 @@
 name: Workflow Change
 on:
-    # `pull_request_target` runs this file from the base branch, so a PR cannot change what this job does.
+    # `pull_request_target` runs this file from the default branch,
+    # also when the pull request targets a feature or backport branch,
+    # so a PR cannot change what this job does.
     # The called job never checks out or runs PR code: it only reads the file and commit lists through the API.
     # The caller has no `paths` filter. `watched_path` in the reusable workflow is the only list.
     # The job runs on each PR and passes when the head changes no watched file.

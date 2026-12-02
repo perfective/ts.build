@@ -70,7 +70,10 @@ jobs:
                   set -euo pipefail
                   # The three-dot compare view diffs the head SHA with its merge base, as the PR's diff does.
                   # Its first page lists up to 300 files and the first 100 commits, oldest first.
-                  # Later pages list only commits, so the job reads them after it labels the PR.
+                  # Later pages list only commits.
+                  # When the file list shows a watched file, the job labels the PR before it reads those pages,
+                  # so a failed page keeps the label.
+                  # When the file list is at 300 and shows no watched file, the job reads the commits first.
                   compare_url="/repos/${REPO}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=100"
                   first="$(gh api "${compare_url}&page=1")"
                   # `watched_path` is the only list of watched paths. The caller has no `paths` filter.
@@ -86,7 +89,8 @@ jobs:
                           + (if .previous_filename then " (from \(.previous_filename))" else "" end)')"
                   file_count="$(printf '%s' "${first}" | jq '.files // [] | length')"
                   # The compare view lists at most 300 files.
-                  # At that limit, it may omit files, and one of them can be watched: fail closed.
+                  # Below that limit, the list is complete.
+                  # At 300 files, it may omit files. The job then reads each commit's files.
                   at_limit=
                   if [ "${file_count}" -ge 300 ]; then
                       at_limit=1
@@ -95,7 +99,56 @@ jobs:
                       echo "PR #${NUMBER} at ${HEAD_SHA} changes no workflow or agent configuration file."
                       exit 0
                   fi
-                  # Label the PR before any other request: a failed page, a timeout, or a rate limit keeps the label.
+                  # At the compare cap, with no watched file in the truncated list, read the commits first.
+                  # Pass when every commit's file list is complete and none are watched.
+                  # A commit at the 3000-file cap, or a pull request with more than 250 commits, stays unverified.
+                  scanned=
+                  touching=
+                  at_file_limit=
+                  checked=0
+                  total="$(printf '%s' "${first}" | jq '.total_commits')"
+                  limit=250
+                  if [ -z "${files}" ] && [ -n "${at_limit}" ]; then
+                      commits="$(printf '%s' "${first}" | jq -r '.commits[].sha')"
+                      page=2
+                      while [ "$(printf '%s\n' "${commits}" | grep -c .)" -lt "${limit}" ] \
+                          && [ "$(( (page - 1) * 100 ))" -lt "${total}" ]; do
+                          more="$(gh api "${compare_url}&page=${page}" --jq '.commits[].sha')"
+                          if [ -z "${more}" ]; then
+                              break
+                          fi
+                          commits="${commits}"$'\n'"${more}"
+                          page=$(( page + 1 ))
+                      done
+                      commits="$(printf '%s\n' "${commits}" | grep . | head -n "${limit}" || true)"
+                      checked="$(printf '%s\n' "${commits}" | grep -c . || true)"
+                      for sha in ${commits}; do
+                          # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
+                          line="$(gh api --paginate --slurp "/repos/${REPO}/commits/${sha}?per_page=100" \
+                              | jq -r "${watched}"'
+                                  if [.[].files[]] | any(watched)
+                                  then "\(.[0].sha) (author \(.[0].author.login // .[0].commit.author.name),"
+                                      + " committer \(.[0].committer.login // .[0].commit.committer.name))"
+                                  elif [.[].files[]] | length >= 3000
+                                  then "limit \(.[0].sha)"
+                                  else empty end')"
+                          case "${line}" in
+                              '') ;;
+                              'limit '*) at_file_limit="${at_file_limit}${line#limit }"$'\n' ;;
+                              *) touching="${touching}${line}"$'\n' ;;
+                          esac
+                      done
+                      scanned=1
+                      if [ -z "${touching}" ] && [ -z "${at_file_limit}" ] \
+                          && [ "${total}" -gt 0 ] && [ "${total}" -le "${limit}" ] \
+                          && [ "${checked}" -eq "${total}" ]; then
+                          echo "PR #${NUMBER} at ${HEAD_SHA} changes ${file_count} or more files."
+                          echo "Each commit's file list is complete," \
+                              "and none are workflow or agent configuration files."
+                          exit 0
+                      fi
+                  fi
+                  # Label before the remaining requests: a failed page, a timeout, or a rate limit keeps the label.
                   # `--force` also updates the description of an existing label.
                   gh label create workflow-change --color B60205 --force \
                       --description "The PR changes a GitHub Actions workflow or the agent configuration" \
@@ -125,40 +178,44 @@ jobs:
                   # The job checks at most 250 commits, as the PR commits endpoint listed,
                   # so it ends within its timeout and the rate limit of the token.
                   # It reads only the commit pages that it needs for them.
-                  limit=250
-                  total="$(printf '%s' "${first}" | jq '.total_commits')"
-                  commits="$(printf '%s' "${first}" | jq -r '.commits[].sha')"
-                  page=2
-                  while [ "$(printf '%s\n' "${commits}" | grep -c .)" -lt "${limit}" ] \
-                      && [ "$(( (page - 1) * 100 ))" -lt "${total}" ]; do
-                      more="$(gh api "${compare_url}&page=${page}" --jq '.commits[].sha')"
-                      if [ -z "${more}" ]; then
-                          break
-                      fi
-                      commits="${commits}"$'\n'"${more}"
-                      page=$(( page + 1 ))
-                  done
-                  commits="$(printf '%s\n' "${commits}" | grep . | head -n "${limit}" || true)"
-                  checked="$(printf '%s\n' "${commits}" | grep -c . || true)"
-                  touching=
-                  # Commits that list 3000 files, the limit of the commit API, and no watched file: they may omit one.
-                  at_file_limit=
-                  for sha in ${commits}; do
-                      # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
-                      line="$(gh api --paginate --slurp "/repos/${REPO}/commits/${sha}?per_page=100" \
-                          | jq -r "${watched}"'
-                              if [.[].files[]] | any(watched)
-                              then "\(.[0].sha) (author \(.[0].author.login // .[0].commit.author.name),"
-                                  + " committer \(.[0].committer.login // .[0].commit.committer.name))"
-                              elif [.[].files[]] | length >= 3000
-                              then "limit \(.[0].sha)"
-                              else empty end')"
-                      case "${line}" in
-                          '') ;;
-                          'limit '*) at_file_limit="${at_file_limit}${line#limit }"$'\n' ;;
-                          *) touching="${touching}${line}"$'\n' ;;
-                      esac
-                  done
+                  # The cap path above already read them when the compare list showed no watched file.
+                  if [ -z "${scanned}" ]; then
+                      limit=250
+                      total="$(printf '%s' "${first}" | jq '.total_commits')"
+                      commits="$(printf '%s' "${first}" | jq -r '.commits[].sha')"
+                      page=2
+                      while [ "$(printf '%s\n' "${commits}" | grep -c .)" -lt "${limit}" ] \
+                          && [ "$(( (page - 1) * 100 ))" -lt "${total}" ]; do
+                          more="$(gh api "${compare_url}&page=${page}" --jq '.commits[].sha')"
+                          if [ -z "${more}" ]; then
+                              break
+                          fi
+                          commits="${commits}"$'\n'"${more}"
+                          page=$(( page + 1 ))
+                      done
+                      commits="$(printf '%s\n' "${commits}" | grep . | head -n "${limit}" || true)"
+                      checked="$(printf '%s\n' "${commits}" | grep -c . || true)"
+                      touching=
+                      # Commits that list 3000 files, the limit of the commit API,
+                      # and no watched file: they may omit one.
+                      at_file_limit=
+                      for sha in ${commits}; do
+                          # One request per commit; `--slurp` joins the file pages (300 files per page, up to 3000).
+                          line="$(gh api --paginate --slurp "/repos/${REPO}/commits/${sha}?per_page=100" \
+                              | jq -r "${watched}"'
+                                  if [.[].files[]] | any(watched)
+                                  then "\(.[0].sha) (author \(.[0].author.login // .[0].commit.author.name),"
+                                      + " committer \(.[0].committer.login // .[0].commit.committer.name))"
+                                  elif [.[].files[]] | length >= 3000
+                                  then "limit \(.[0].sha)"
+                                  else empty end')"
+                          case "${line}" in
+                              '') ;;
+                              'limit '*) at_file_limit="${at_file_limit}${line#limit }"$'\n' ;;
+                              *) touching="${touching}${line}"$'\n' ;;
+                          esac
+                      done
+                  fi
                   {
                       if [ -n "${files}" ]; then
                           echo "## Commits that change them"
@@ -205,12 +262,12 @@ jobs:
                           echo "Check the full diff before merging."
                       fi
                   } >> "${GITHUB_STEP_SUMMARY}"
-                  if [ -n "${files}" ]; then
+                  if [ -n "${files}" ] || [ -n "${touching}" ]; then
                       echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes workflow or agent configuration files." \
                           "Review them before merging."
                   else
                       echo "::error::PR #${NUMBER} at ${HEAD_SHA} changes ${file_count} or more files," \
-                          "and the compare view may omit some of them." \
-                          "Check the full diff for workflow or agent configuration changes before merging."
+                          "and the full diff could not be verified." \
+                          "Check it for workflow or agent configuration changes before merging."
                   fi
                   exit 1

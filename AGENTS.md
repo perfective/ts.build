@@ -544,8 +544,9 @@ This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
 A `./` call uses the file from the commit of the caller,
 so a `pull_request` workflow runs its own copy.
-A `pull_request_target` caller runs from the base branch,
-and its `./` call uses the reusable file from that same commit.
+A `pull_request_target` caller runs from the default branch,
+also when the pull request targets a feature or backport branch.
+Its `./` call uses the reusable file from that same commit.
 Renovate does not extract a `./` call.
 It is a local reference.
 
@@ -758,7 +759,9 @@ For the design, the security model, and the setup steps, refer to [the Cursor re
   A comment on a PR needs Pull requests: write: with Issues: write only, GitHub refuses it with a 403.
   With Pull requests: write, the token can also approve a PR as the maintainer.
   Thus, keep the token only as a secret of the `cursor-review` environment, which allows only `main`.
-  The job uses `pull_request_target`, so it runs from `main`, and a workflow that a PR changes cannot read the token.
+  The job uses `pull_request_target`, so it runs from the default branch (`main`),
+  also when the pull request targets a feature or backport branch.
+  A workflow that a PR changes cannot read the token.
   The job never checks out or runs PR code.
 - The job fails when the token is missing or when Cursor does not acknowledge the request within 30 seconds.
 - Cursor's acknowledgement does not quote the request, has no reaction on it, and has no head SHA.
@@ -999,25 +1002,31 @@ The maintainer must examine each of these changes.
   The step summary lists the changed files and the commits that change them.
 - `watched_path` in `reusable-workflow-change.yaml` is the only list of watched paths.
 - If nobody expected the change, rotate `CLAUDE_CODE_OAUTH_TOKEN` and the other repository secrets.
-- The job uses `pull_request_target`, so it runs from `main`.
+- The job uses `pull_request_target`, so it runs from the default branch (`main`),
+  also when the pull request targets a feature or backport branch.
   It never checks out or runs PR code, and it uses no secrets.
   Keep it that way: a checkout of the PR head in this job runs PR code with a write token.
 - The job judges the head SHA of its event (`github.event.pull_request.head.sha`), not the current head of the PR.
   It reads the files and the commits of the compare view between the base SHA of the event and that head SHA.
   Thus, a later push that drops the change does not make a running job pass.
-  The compare view lists at most 300 files, so a list of 300 files may omit files.
-  At 300 files, the job fails and asks the maintainer to check the full diff.
-- Only a watched file in the list of the head makes a confirmed change.
-  When none of the 300 listed files is watched, the job reports that the list may be incomplete.
+  The compare view lists at most 300 files.
+  Below that limit, the list is complete.
+  At 300 files, the job reads the files of each commit on the event head.
+  When those lists are complete and none are watched, the job passes.
+  When a commit lists 3000 files, or the pull request has more commits than the job reads,
+  the full diff cannot be verified: the job fails and asks the maintainer to check it.
+- Only a watched file in a complete list makes a confirmed change.
   A checked commit that changed a watched file, for example an edit that a later commit reverted,
   is listed on its own, so the maintainer can check whether a workflow or agent run used that revision.
   The job does not read the runs.
 - The commit API lists at most 3000 files of a commit.
   The job lists each commit at that limit without a watched file, and asks the maintainer to check its full diff.
 - The job reads the first page of the compare view, which has the files.
-  It adds the label before any other request, so a failed later page, a timeout, or a rate limit keeps the label.
-  Then it reads only the commit pages that it needs, at most 250 commits,
-  and it reports how many commits remain for a manual check.
+  When that list shows a watched file, the job adds the label before it reads the commits,
+  so a failed later page, a timeout, or a rate limit keeps the label.
+  When the list is at 300 files and shows no watched file, the job reads the commits first
+  and passes when their file lists are complete and none are watched.
+  It reads at most 250 commits, and it reports how many commits remain for a manual check.
 - The job runs on each push.
   A head that changes no watched file passes.
   A later push that drops a watched change gets a passing run, and the `workflow-change` label stays.

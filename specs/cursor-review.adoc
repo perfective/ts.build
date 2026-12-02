@@ -211,7 +211,8 @@ The token is a secret of the `cursor-review` environment, and the environment al
 
 === The job
 
-* `pull_request_target` runs the caller from the base branch,
+* `pull_request_target` runs the caller from the default branch,
+  also when the pull request targets a feature or backport branch,
   and it can give the job a `GITHUB_TOKEN` with write access.
   The `./` call uses `reusable-cursor-review.yaml` from that same commit.
   Thus, the job limits that token, and it never checks out or runs PR code:
@@ -377,7 +378,8 @@ Also copy these files from `ts.build`, and change the repository-specific text:
 ** "Workflow Change", "Concurrency", and "Reviewer signatures".
 
 Merge these files in one PR.
-The workflows run from the base branch, so they do not run on that PR.
+The workflows run from the default branch, also when the pull request targets another branch,
+so they do not run on that PR.
 
 === 5. Verify
 
