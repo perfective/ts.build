@@ -265,9 +265,10 @@ Release steps:
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
     - The `npm` job runs in the `npm` environment.
-      It only downloads the artifact, checks its name and version, rejects a `publishConfig` and a top-level `tag`,
-      and publishes it
-      with provenance through GitHub OIDC and `--ignore-scripts`.
+      It downloads the package artifact, checks its name and version,
+      rejects a `publishConfig` and a top-level `tag`,
+      and publishes it with provenance through GitHub OIDC and `--ignore-scripts`.
+      It also lists, downloads, and deletes `npm-publish-pending` artifacts of this repository.
       It does not check out or install the repository.
     - The job skips versions that are already on npm.
     - All `npm` jobs use one `publish` concurrency group with `queue: max`.
@@ -295,13 +296,50 @@ Release steps:
       for up to 40 minutes.
       npm can accept a publish and show it only after its publish-time scan,
       and the next publish must select its dist-tag from the state after this one.
-      When the wait times out, the job fails.
-      Do not approve another publish until npm shows the version, then rerun the job.
+      The job writes the pending record as soon as `npm publish` returns.
+      A 4xx rejection removes it
+      (`E401`, `ENEEDAUTH`, `E404`, `E403`, `E400`, and `E422`),
+      except `E403` for "cannot publish over the previously published versions",
+      which means npm already has the version.
+      A lost response keeps the record
+      (`ETIMEDOUT`, `ECONNRESET`, `EAI_AGAIN`, and `E5xx`).
+      The upload uses `if: always()`, so a cancellation still uploads the record.
+      The record is removed when the registry shows the version and its dist-tag.
+      When a lost response kept a record that starts a new line,
+      the record stores the previous `latest`.
+      The job writes the LTS commands before it exits,
+      and the next publish writes them again before it deletes the record.
+      When the wait times out, the job writes the step summary from the expected registry state
+      (this version and its dist-tag), then fails.
+      The summary says to confirm that the dist-tag has moved before `npm deprecate`,
+      because the previous version stays supported while it still holds that tag.
+      The next publish accepts a record only from a `push` of `publish.yaml`
+      for a `v*` tag in this repository.
+      `refs/tags/` plus that name must exist and point at the run's commit.
+      A branch whose name starts with `v` is not accepted.
+      A rerun keeps the same run id, so the record of an earlier attempt is accepted.
+      The job waits until the registry shows both the version and its dist-tag
+      before it selects a dist-tag.
+      A version that is listed while its dist-tag still points elsewhere
+      is polled until the 40-minute deadline, and the error names the last tag value.
+      A record of this version is waited on, and this job does not publish that version again.
+      When npm rejects the version after its scan, or a record stays
+      (the dist-tag does not point at the recorded version, or the delete failed),
+      each later publish fails for up to 5 days.
+      The error names the artifact id and the workflow run id.
+      Find the record:
+      `gh api 'repos/perfective/ts.build/actions/artifacts?name=npm-publish-pending'`
+      Delete it:
+      `gh api --method DELETE repos/perfective/ts.build/actions/artifacts/<id>`
     - A rerun of the job first waits up to 5 minutes for an earlier attempt's publish to appear.
+      If that wait ends and the registry read fails, the job stops.
+      It does not publish from the registry data taken before the wait.
       When the version appears, the job skips the publish and writes the deprecation command.
       The wait is short, because it holds the `publish` lock, also after an attempt that failed before the publish.
       After a too-short wait, `npm publish` fails, because npm refuses a version that it already accepted.
-      The job has a 60-minute timeout.
+      The job has a 120-minute timeout.
+      That leaves time after the waits for the step to exit and for the pending record to upload.
+      The publish step has no timeout of its own.
     - After the publish, the job writes an `npm deprecate` command to the step summary.
       When the version starts a new line, the summary also names the newest version of the previous line.
       It gives the `npm dist-tag add` command that starts the LTS line of that version,
@@ -654,6 +692,8 @@ The caller keeps the `npm` job in `publish.yaml`,
 with `environment: npm` and the `publish` concurrency group.
 The `package` job has only `contents: read`.
 No job other than `npm` has `id-token: write`.
+The `npm` job also has `actions: write`,
+so it can list, download, and delete a pending publish, and record one.
 
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
