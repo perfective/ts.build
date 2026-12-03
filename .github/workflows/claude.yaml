@@ -16,7 +16,7 @@ jobs:
             issues: write
             id-token: write
             actions: read
-        uses: perfective/ts.build/.github/workflows/reusable-claude.yaml@00bd9618979bb50f54cd26e7dfc335ba17cdaf3d # main
+        uses: ./.github/workflows/reusable-claude.yaml
         with:
             package-name: '@perfective/build'
         secrets:

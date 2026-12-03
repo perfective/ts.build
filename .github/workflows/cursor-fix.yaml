@@ -13,7 +13,7 @@ jobs:
             pull-requests: write
             issues: write
             id-token: write
-        uses: perfective/ts.build/.github/workflows/reusable-cursor-fix.yaml@00bd9618979bb50f54cd26e7dfc335ba17cdaf3d # main
+        uses: ./.github/workflows/reusable-cursor-fix.yaml
         with:
             package-name: '@perfective/build'
         secrets:

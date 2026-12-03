@@ -608,8 +608,7 @@ The jobs of those three workflows are in these files.
 [`claude.yaml`](.github/workflows/claude.yaml),
 [`dependency-review.yaml`](.github/workflows/dependency-review.yaml),
 and [`cursor-fix.yaml`](.github/workflows/cursor-fix.yaml) are the callers.
-Each caller pins the reusable file at a full commit SHA of `main`,
-with the comment `# main`.
+Each caller uses `./.github/workflows/reusable-<name>.yaml`.
 
 The caller file names `claude.yaml`, `dependency-review.yaml`, and `cursor-fix.yaml` are fixed.
 In a called workflow, GitHub records the run on the caller.
@@ -693,8 +692,9 @@ No job other than `npm` has `id-token: write`.
 The `npm` job also has `actions: write`,
 so it can list, download, and delete a pending publish, and record one.
 
-CI, Publish, Cursor Review, and Workflow Change call their reusable files with `./`,
+This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
+Claude, Dependency Review, and Cursor Fix use the same form.
 A `./` call uses the file from the commit of the caller,
 so a `pull_request` workflow runs its own copy.
 A `pull_request_target` caller runs from the default branch,
@@ -702,12 +702,6 @@ also when the pull request targets a feature or backport branch.
 Its `./` call uses the reusable file from that same commit.
 Renovate does not extract a `./` call.
 It is a local reference.
-
-The Claude, Dependency Review, and Cursor Fix callers pin `perfective/ts.build`
-at a full commit SHA, with the comment `# main`.
-`dependency-review.yaml` runs on `pull_request`,
-so that event uses the caller from the pull request.
-The pin selects the reusable file of the pinned commit.
 
 A consumer pins a full commit SHA and a version comment.
 Never a branch or a tag without the SHA:
@@ -874,10 +868,10 @@ To run the review manually, add the `claude-review` label.
 The jobs are in [`reusable-dependency-review.yaml`](.github/workflows/reusable-dependency-review.yaml).
 
 - The caller skips a `renovate/github-actions-*` branch, the `claude-review` label included.
-  `pull_request` runs the caller from the pull request, and a pin update changes that file.
-  The caller `if` keeps that run from starting
+  `pull_request` runs the caller from the pull request.
+  A `./` call would run the reusable file from that commit,
   with a write token, `id-token: write`, and `CLAUDE_CODE_OAUTH_TOKEN`.
-  Renovate changes only the SHA and the comment, so the `if` stays the same.
+  The caller `if` keeps that run from starting.
   The reusable workflow repeats the same branch check.
   It matches the branch name, because Renovate adds labels after it opens the pull request.
 
