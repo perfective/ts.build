@@ -181,7 +181,7 @@ jobs:
 
             - name: Setup Node.js
               if: steps.head.outputs.current == 'true'
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: ${{ inputs.node-version }}
 
@@ -294,7 +294,7 @@ jobs:
             - name: Review with the update-dependency skill
               id: claude
               if: steps.head.outputs.current == 'true' && steps.tools.conclusion == 'success'
-              uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+              uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
                   allowed_bots: 'renovate[bot]'
