@@ -627,7 +627,7 @@ The three files declare the same inputs:
 | `verify-scripts`      | string | `lint lint:build dist` |
 | `extra-allowed-tools` | string | empty                  |
 | `webfetch-domains`    | string | the domain list below  |
-| `node-version`        | string | `26.13.1`              |
+| `node-version`        | string | the file default       |
 | `model`               | string | `claude-opus-5-5`      |
 
 `package-name` is the npm package name.
@@ -706,7 +706,7 @@ Publish PR has no WebFetch rules.
 | `package-name`        | string | required               |
 | `verify-scripts`      | string | `lint lint:build dist` |
 | `extra-allowed-tools` | string | empty                  |
-| `node-version`        | string | `26.13.1`              |
+| `node-version`        | string | the file default       |
 | `model`               | string | `claude-opus-5-5`      |
 
 `package-name` is the release title prefix, `Release <package-name> v`.
