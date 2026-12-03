@@ -604,14 +604,11 @@ so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run test
 and [`reusable-cursor-fix.yaml`](.github/workflows/reusable-cursor-fix.yaml)
 are the shared Claude, Dependency Review, and Cursor Fix workflows.
 Each file has only the `workflow_call` trigger.
-This repository does not call them yet.
+The jobs of those three workflows are in these files.
 [`claude.yaml`](.github/workflows/claude.yaml),
 [`dependency-review.yaml`](.github/workflows/dependency-review.yaml),
-and [`cursor-fix.yaml`](.github/workflows/cursor-fix.yaml) stay the workflows that run
-until perfective/ts.build#122,
-after the pilot shows that the Claude GitHub App accepts a caller.
-Until then, a change to one of those three files
-must also go into its `reusable-` copy in the same pull request.
+and [`cursor-fix.yaml`](.github/workflows/cursor-fix.yaml) are the callers.
+Each caller uses `./.github/workflows/reusable-<name>.yaml`.
 
 The caller file names `claude.yaml`, `dependency-review.yaml`, and `cursor-fix.yaml` are fixed.
 In a called workflow, GitHub records the run on the caller.
@@ -670,7 +667,7 @@ A caller grants every permission that the called jobs use:
 - A `cursor-fix.yaml` caller grants `actions: read`, `contents: write`, `pull-requests: write`,
   `issues: write`, and `id-token: write`.
 
-A future caller of these three workflows sets no concurrency group.
+A caller of these three workflows sets no concurrency group.
 The reusable jobs keep `claude-<number>`, with `queue: max`.
 The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 
@@ -697,6 +694,7 @@ so it can list, download, and delete a pending publish, and record one.
 
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
+Claude, Dependency Review, and Cursor Fix use the same form.
 A `./` call uses the file from the commit of the caller,
 so a `pull_request` workflow runs its own copy.
 A `pull_request_target` caller runs from the default branch,
@@ -831,9 +829,7 @@ A maintainer can also add the `claude` label to an ordinary issue.
 A PR review or a review comment on a line does not start Claude:
 post the request as a comment in the PR conversation.
 
-Until perfective/ts.build#122, `claude.yaml` is not a caller of
-[`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml).
-A change to `claude.yaml` must also go into `reusable-claude.yaml` in the same pull request.
+The jobs are in [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml).
 
 The general Claude workflow skips issues with the `release` label,
 issues with a title that starts with `Release @perfective/build v`, and Publish PRs.
@@ -869,15 +865,15 @@ Comments from anyone else are only input.
 when `renovate[bot]` sends an `opened`, `reopened`, or `synchronize` event.
 To run the review manually, add the `claude-review` label.
 
-Until perfective/ts.build#122, `dependency-review.yaml` is not a caller of
-[`reusable-dependency-review.yaml`](.github/workflows/reusable-dependency-review.yaml).
-A change to `dependency-review.yaml` must also go into `reusable-dependency-review.yaml`
-in the same pull request.
+The jobs are in [`reusable-dependency-review.yaml`](.github/workflows/reusable-dependency-review.yaml).
 
-- The job skips GitHub Actions updates (`renovate/github-actions-` branches), also with the label.
-  The job runs on `pull_request`, so it runs the workflow version of the PR.
-  The new action code would run with a write token, `id-token: write`, and `CLAUDE_CODE_OAUTH_TOKEN`.
-  The job matches the branch name, because Renovate adds labels after it opens the PR.
+- The caller skips a `renovate/github-actions-*` branch, the `claude-review` label included.
+  `pull_request` runs the caller from the pull request.
+  A `./` call would run the reusable file from that commit,
+  with a write token, `id-token: write`, and `CLAUDE_CODE_OAUTH_TOKEN`.
+  The caller `if` keeps that run from starting.
+  The reusable workflow repeats the same branch check.
+  It matches the branch name, because Renovate adds labels after it opens the pull request.
 
 - Inside the `claude-<number>` lock, the job compares the PR head with the head SHA of the event.
     - If the branch has a newer head, the job skips the review without a report.
@@ -970,9 +966,7 @@ Keep the section short, and include only the risks of this change.
 on Renovate PRs and on Claude issue PRs.
 It does not push to other PRs.
 
-Until perfective/ts.build#122, `cursor-fix.yaml` is not a caller of
-[`reusable-cursor-fix.yaml`](.github/workflows/reusable-cursor-fix.yaml).
-A change to `cursor-fix.yaml` must also go into `reusable-cursor-fix.yaml` in the same pull request.
+The jobs are in [`reusable-cursor-fix.yaml`](.github/workflows/reusable-cursor-fix.yaml).
 
 - The job starts on each Cursor result:
   a summary comment (`issue_comment: created`),
