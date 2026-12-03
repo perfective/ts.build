@@ -8,8 +8,9 @@ on:
 jobs:
     review:
         # `pull_request` runs this file from the PR.
-        # A `./` call runs the reusable file from that commit.
-        # Skip `renovate/github-actions-*` here, before that file receives the write token and the Claude secret.
+        # A `./` call runs the reusable file from the PR commit, and a pinned call runs the pinned commit.
+        # A `renovate/github-actions-*` branch changes the action pins or the pin of this call.
+        # Skip it here, before the reusable workflow receives the write token and the Claude secret.
         if: ${{ !startsWith(github.event.pull_request.head.ref, 'renovate/github-actions-') }}
         permissions:
             actions: write
