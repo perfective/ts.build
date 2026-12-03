@@ -25,8 +25,8 @@ The update does not wait for a release of `@perfective/build`.
 On December 2, 2026, Renovate opened two of these updates in `eslint-config`:
 `fb44537` (perfective/eslint-config#121) and `f9112cc` (perfective/eslint-config#130).
 No workflow fix waited for a package release.
-The newest release of this package is still `v0.23.1` (November 18, 2026),
-and that release does not contain the reusable files.
+`v0.23.1` (November 18, 2026) does not contain the reusable files.
+`v0.24.0` is the first release of this package that contains them.
 A pin commented `# vX.Y.Z` would offer every package release as a workflow version,
 also when the workflows did not change.
 The pilot did not use that comment, so that case did not occur.
