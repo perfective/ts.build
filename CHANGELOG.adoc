@@ -1,5 +1,10 @@
 = Changelog
 
+== v0.24.0
+
+* Patched `glob` to `14.0.7`.
+
+
 == v0.23.1
 
 * Exported `tsconfig.strict.json` under the `default` condition.
