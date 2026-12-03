@@ -4,21 +4,27 @@ description: >-
     Prepare the `Publish vX.Y.Z` commit for @perfective/build
     from the commits since the last release:
     the version, CHANGELOG.adoc, the READMEs, and ROADMAP.adoc.
-    Use this skill only when the maintainer asks for a local release commit.
-    On GitHub, a release issue starts publish-pr.yaml instead,
-    also for a later fix on the Publish branch.
+    Use this skill when the maintainer asks for a local release commit,
+    and when the Publish PR workflow asks for the release files.
+    On GitHub, a release issue starts publish-pr.yaml,
+    which calls reusable-publish-pr.yaml, also for a later fix on the Publish branch.
     This skill does not tag, release, or publish.
 ---
 
 # Prepare a release
 
-Use this skill only when the maintainer asks for a local release commit.
-Do not use it on a GitHub release issue or on a Publish PR.
+Use this skill when the maintainer asks for a local release commit.
+The Publish PR workflow also follows this skill for the release files.
 
 On GitHub, the release process is different:
 
 - A release issue is an open issue with the title `Release @perfective/build vX.Y.Z`.
 - When the maintainer adds the `claude` label to that issue, `.github/workflows/publish-pr.yaml` runs.
+  It calls `.github/workflows/reusable-publish-pr.yaml`.
+- On that run, follow this skill for the changelog, the READMEs, the roadmap,
+  and the other release files that the Release process in `AGENTS.md` permits.
+  The workflow sets the version, and its prompt owns the commit and the pull request.
+  Do not run `git commit` or `git push` there.
 - To continue on an existing `publish-vX.Y.Z` branch, the maintainer does one of these steps:
     - Remove the `claude` label from the release issue, and then add it again.
       The workflow starts only when the label is added.
@@ -102,17 +108,20 @@ Also obey "CHANGELOG phrasing" in `.agents/skills/update-dependency/references/d
 - Write the bullets in the past tense.
 - Use the same verb as the commit.
 - Put two blank lines between versions.
-- Include only changes that affect consumers.
+- Include only changes that affect consumers:
+  dependency and peer range changes, exports, configs, Gulp tasks, Babel plugins, and docs.
+- Do not include CI, workflow, Renovate, `AGENTS.md`, or `ROADMAP.adoc` changes.
 
 ## 5. Update the READMEs
 
-`ROADMAP.adoc` lists the README changes that are pending.
-For each of these changes that the new commits deliver, update both `README.adoc` and `README.md`.
+Apply the README gaps in `ROADMAP.adoc` that the commits since the last tag address.
+Update both `README.adoc` and `README.md`.
 
 - Keep `README.adoc` and `README.md` in sync with each other.
-- Keep the peer dependency ranges in both READMEs in sync with `package.json`.
+- Keep the peer dependency ranges in both READMEs the same as `package.json`.
+  Do not change the peer ranges.
 - Use semantic line breaks.
-- If no change applies to a README, do not change it.
+- When nothing applies, leave a README as it is.
 
 ## 6. Update the roadmap
 
@@ -131,6 +140,7 @@ npm run dist
 All commands must pass.
 
 Commit the changes with the title `Publish vX.Y.Z`.
+The Release process in `AGENTS.md` is the list of permitted files.
 The commit can change only these files:
 
 - `package.json`
