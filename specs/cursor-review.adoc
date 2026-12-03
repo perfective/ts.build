@@ -323,8 +323,11 @@ The `cursor-review` environment and `CURSOR_REVIEW_TOKEN` stay in the repository
 Do not copy the secret from `ts.build`.
 
 Add `.github/workflows/cursor-review.yaml`.
-Pin the reusable workflow to a full commit SHA and a version comment,
-and pass `CURSOR_REVIEW_TOKEN` by name:
+Pin the reusable workflow to a full commit SHA.
+Until a release of this package contains the file, the comment is `# main`.
+After that release, the comment is `# vX.Y.Z`.
+`eslint-config` uses `# main`.
+Pass `CURSOR_REVIEW_TOKEN` by name:
 
 [source,yaml]
 ----
@@ -340,7 +343,7 @@ jobs:
         permissions:
             issues: read
             pull-requests: read
-        uses: perfective/ts.build/.github/workflows/reusable-cursor-review.yaml@<full SHA> # vX.Y.Z
+        uses: perfective/ts.build/.github/workflows/reusable-cursor-review.yaml@<full SHA> # main
         secrets:
             CURSOR_REVIEW_TOKEN: ${{ secrets.CURSOR_REVIEW_TOKEN }}
 ----
@@ -366,7 +369,7 @@ jobs:
             contents: read
             pull-requests: write
             issues: write
-        uses: perfective/ts.build/.github/workflows/reusable-workflow-change.yaml@<full SHA> # vX.Y.Z
+        uses: perfective/ts.build/.github/workflows/reusable-workflow-change.yaml@<full SHA> # main
 ----
 
 Also copy these files from `ts.build`, and change the repository-specific text:
@@ -681,10 +684,12 @@ after the round marker, waits for the maintainer or for the next head.
 ** A tag ruleset: only repository admins can create, update, or delete `v*` tags.
 ** A branch ruleset: only `feature/**`, `renovate/**`, `publish-v*`, and `cursor/**` can be created.
 ** Turn off "Allow force pushes" on `main`.
-* **Rollout.** `eslint-config` first:
-  remove its Codex automation and the Codex connector access,
-  change its Claude `branch_prefix` to `feature/`, and then configure the Cursor review.
-  Then a reusable workflow for `eslint-config-angular`, `eslint-config-react`, and `ts.common`.
+* **Rollout.** `eslint-config` is done.
+  It uses the reusable workflows of this repository,
+  pinned to a full commit SHA with the comment `# main`.
+  The Codex review automation is removed from that repository,
+  and its Claude branch prefix is `feature/`.
+  `eslint-config-angular`, `eslint-config-react`, and `ts.common` still need this setup.
 
 
 == Related files

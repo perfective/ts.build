@@ -11,6 +11,42 @@ Order matters: finish each stage before starting the next unless the maintainer 
 . Quality control, then major changes (sections below).
 
 
+[[shared-workflows]]
+== Shared workflows
+
+The eslint-config pilot (perfective/ts.build#117) is done.
+`perfective/eslint-config` calls the reusable files (perfective/eslint-config#131).
+
+* Decide whether these files stay in this repository or move to a separate workflows repository.
+The pilot left the files in this repository.
+Renovate names each pin `perfective/ts.build`.
+With the comment `# main`, Renovate updates the SHA when `main` moves, and the comment stays `# main`.
+The update does not wait for a release of `@perfective/build`.
+On December 2, 2026, Renovate opened two of these updates in `eslint-config`:
+`fb44537` (perfective/eslint-config#121) and `f9112cc` (perfective/eslint-config#130).
+No workflow fix waited for a package release.
+The newest release of this package is still `v0.23.1` (November 18, 2026),
+and that release does not contain the reusable files.
+A pin commented `# vX.Y.Z` would offer every package release as a workflow version,
+also when the workflows did not change.
+The pilot did not use that comment, so that case did not occur.
+A separate repository avoids it.
+Choose before the rollout below.
+* Roll the callers out to `ts.common`, `eslint-config-angular`, and `eslint-config-react`.
+Each repository first needs the signed-tag release process,
+the `npm` environment, npm trusted publishing,
+the `cursor-review` and `issue-queue` environments,
+and the `feature/` branch rules.
+Follow the order of the sub-issues of perfective/ts.build#117:
+preparation, then CI, Cursor Review and Workflow Change,
+Claude with Dependency Review and Cursor Fix, Publish,
+then Publish PR and Issue Queue.
+The Claude GitHub App accepts a caller.
+On December 2, 2026, `claude.yaml` in `eslint-config` ran `reusable-claude.yaml`,
+and the "Run Claude Code" step succeeded.
+Neither this repository nor `eslint-config` has published through `reusable-publish.yaml`.
+
+
 [[automated-pr-review]]
 == Automated PR review
 
@@ -63,6 +99,10 @@ not the workflow that runs `npm publish`.
 When the called workflow runs `npm publish`,
 the caller and the callee both need `id-token: write`.
 Until that move, the caller keeps the `npm` job, the `npm` environment, and the `publish` concurrency group.
+`eslint-config` keeps the same copy of that job.
+The pending-publish wait in this repository was copied there by hand
+(perfective/ts.build#131, perfective/eslint-config#127).
+No tag has run `reusable-publish.yaml` in either repository.
 
 
 == Major changes
