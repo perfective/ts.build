@@ -582,6 +582,8 @@ For `workflow_call`, npm checks that caller filename, not the workflow that runs
 When the called workflow runs `npm publish`,
 the caller and the callee both need `id-token: write`.
 Cursor Fix finds Dependency Review runs by the caller file name `dependency-review.yaml`.
+`perfective/eslint-config` calls these files.
+No other repository outside this one does.
 
 | File                                                               | Input           | Type    | Default                  |
 | ------------------------------------------------------------------ | --------------- | ------- | ------------------------ |
