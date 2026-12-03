@@ -191,6 +191,10 @@ Release steps:
 1.  The maintainer opens a `Release @perfective/build vX.Y.Z` issue.
     When the issue is ready, the maintainer adds the `claude` label.
 2.  The [Publish PR](.github/workflows/publish-pr.yaml) workflow updates the release files.
+    It calls [reusable-publish-pr.yaml](.github/workflows/reusable-publish-pr.yaml).
+    Claude follows [prepare-release](.agents/skills/prepare-release/SKILL.md)
+    for the changelog, the READMEs, and the roadmap.
+    The file list above is what that commit may change.
     - It sets the version with `npm version --no-git-tag-version`.
       It does not run `npm update`: Renovate refreshes the transitive dependencies in reviewed PRs
       (refer to [Dependency maintenance](#dependency-maintenance)).
@@ -521,7 +525,7 @@ and the few writes that its task needs:
   A bare `Edit` or `Write` rule allows writes anywhere on the runner,
   including files that later steps with a write token use.
   Thus, a file that Claude writes for a later step is in the checkout, and Claude does not commit it.
-- `claude.yaml` sets `allow_fork_prs: 'false'`, as `publish-pr.yaml` does.
+- `claude.yaml` sets `allow_fork_prs: 'false'`, as `reusable-publish-pr.yaml` does.
   Its `resolve` job skips a fork PR, because the action stops on a fork without a `conclusion` output.
 
 [Continuous Integration](.github/workflows/ci.yaml) runs on PRs and on pushes to `main` or `vX.Y.x`.
@@ -655,6 +659,46 @@ with `environment: npm` and the `publish` concurrency group.
 The `package` job has only `contents: read`.
 No job other than `npm` has `id-token: write`.
 
+[`reusable-publish-pr.yaml`](.github/workflows/reusable-publish-pr.yaml) prepares the Publish PR.
+[`publish-pr.yaml`](.github/workflows/publish-pr.yaml) calls it with `./`.
+It declares the same inputs as the reusable Claude workflow, except `webfetch-domains`:
+Publish PR has no WebFetch rules.
+
+| Input                 | Type   | Default                |
+| --------------------- | ------ | ---------------------- |
+| `package-name`        | string | required               |
+| `verify-scripts`      | string | `lint lint:build dist` |
+| `extra-allowed-tools` | string | empty                  |
+| `node-version`        | string | `26.13.1`              |
+| `model`               | string | `claude-opus-5-5`      |
+
+`package-name` is the release title prefix, `Release <package-name> v`.
+The `prepare` `if:` uses `format('Release {0} v', inputs.package-name)`.
+The title checks compare that prefix as a string.
+The package name is not part of a regex.
+`verify-scripts` is the npm scripts Claude runs, in that order.
+The tool step is the one in the reusable Claude workflow, without the WebFetch rules.
+A failed tool step fails the job without the retry comment.
+It declares the secret `CLAUDE_CODE_OAUTH_TOKEN` with `required: true`.
+The caller passes it by name.
+The caller grants the union of the called jobs:
+`contents: write`, `pull-requests: write`, `issues: write`, `id-token: write`, `actions: read`, and `checks: read`.
+`prepare` keeps `contents: read`, `issues: read`, and `pull-requests: read`.
+The prompt tells Claude to follow the `prepare-release` skill and the Release process in this file.
+It still forbids tags, releases, and `npm publish`.
+The caller sets no concurrency group.
+The `publish-pr` job keeps `publish-pr-<version>`, with `queue: max`.
+
+[`reusable-issue-queue.yaml`](.github/workflows/reusable-issue-queue.yaml) runs the Issue Queue.
+[`issue-queue.yaml`](.github/workflows/issue-queue.yaml) calls it with `./`.
+The input is `package-name` (required).
+The release check lowercases `release <package-name> v` and passes it to `jq` with `--arg`.
+The package name is not part of the `jq` program.
+It declares the secret `ISSUE_QUEUE_TOKEN` with `required: true`.
+The caller passes it by name.
+The job keeps `environment: issue-queue`, the `issue-queue` group with `queue: max`, and `issues: write`.
+The caller grants `issues: write` and sets no concurrency group.
+
 This repository calls its own reusable files with `./`,
 for example `uses: ./.github/workflows/reusable-ci.yaml`.
 A `./` call uses the file from the commit of the caller,
@@ -724,6 +768,10 @@ The reusable job keeps `workflow-change-<number>`, with `cancel-in-progress: fal
 A later push does not cancel the run that adds the `workflow-change` label.
 The Publish `package` job sets no concurrency group.
 The `publish` group stays on the `npm` job in `publish.yaml`.
+The Publish PR caller sets no concurrency group.
+The reusable job keeps `publish-pr-<version>`, with `queue: max`.
+The Issue Queue caller sets no concurrency group.
+The reusable job keeps `issue-queue`, with `queue: max`.
 
 A change to a reusable file affects a consumer only after the consumer updates its pin.
 Workflow Change flags that update in the consumer.
@@ -1046,7 +1094,9 @@ The maintainer's reply on the thread is final, and then the thread is resolved.
 
 ### Issue Queue
 
-[Issue Queue](.github/workflows/issue-queue.yaml) does the sub-issues of a parent issue one at a time, in their order:
+[Issue Queue](.github/workflows/issue-queue.yaml) calls
+[reusable-issue-queue.yaml](.github/workflows/reusable-issue-queue.yaml).
+It does the sub-issues of a parent issue one at a time, in their order:
 pick the next sub-issue, let Claude open its PR, land the PR, and pick the next sub-issue.
 
 - To start a queue, the maintainer adds the `claude-queue` label to the parent issue.
@@ -1071,7 +1121,10 @@ pick the next sub-issue, let Claude open its PR, land the PR, and pick the next 
 - A sub-issue closed as not planned also moves the queue.
 - The queue does not start or move while a sub-issue is in another repository.
   Issue numbers are local to a repository.
-- The queue stops at a release issue (the `release` label, or a `Release @perfective/build v` title).
+- The queue stops at a release issue
+  (the `release` label, or a title that starts with `Release <package-name> v`).
+  This repository passes `@perfective/build`.
+  The reusable workflow passes that prefix to `jq` as an argument, in lower case.
   Like the workflows, the job matches labels and titles without case.
   The Claude workflow skips it, and Publish PR takes the `claude` label as the approval of a release.
 - The job posts each step on the parent: the approved list, each start, each stop, and the end of the queue.
@@ -1200,7 +1253,10 @@ The maintainer must examine each of these changes.
 - The route job of Cursor Fix uses `cursor-fix-route-<number>`.
   Its report job uses `claude-<number>` too, so it does not report while Dependency Review can still push.
 - The `npm` job of Publish uses one `publish` group for all tags, with `queue: max`.
-- Issue Queue uses one `issue-queue` group for all queues, with `queue: max`.
+- The Publish PR caller sets no concurrency group.
+  The reusable job keeps `publish-pr-<version>`, with `queue: max`.
+- Issue Queue's caller sets no concurrency group.
+  The reusable job keeps one `issue-queue` group for all queues, with `queue: max`.
   A job that waits sees the labels that the job before it added.
 
 ### Review comments
