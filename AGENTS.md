@@ -823,16 +823,26 @@ A repository secret and an organization secret are available to the workflow ver
 from a branch in this repository.
 An environment secret is available only to a job that the environment allows.
 
-| Secret                    | Expected grant                                | Used by                                               |
-| ------------------------- | --------------------------------------------- | ----------------------------------------------------- |
-| `CURSOR_REVIEW_TOKEN`     | Only the `cursor-review` environment (`main`) | [Cursor Review](#cursor-review)                       |
-| `ISSUE_QUEUE_TOKEN`       | Only the `issue-queue` environment (`main`)   | [Issue Queue](#issue-queue)                           |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Only a repository secret of this repository   | Claude, Dependency Review, Cursor Fix, and Publish PR |
+| Secret                    | Expected grant                                        | Used by                                               |
+| ------------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
+| `CURSOR_REVIEW_TOKEN`     | Only the `cursor-review` environment (`main`)         | [Cursor Review](#cursor-review)                       |
+| `ISSUE_QUEUE_TOKEN`       | Only the `issue-queue` environment (`main`)           | [Issue Queue](#issue-queue)                           |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Only an organization secret for selected repositories | Claude, Dependency Review, Cursor Fix, and Publish PR |
 
 - `CLAUDE_CODE_OAUTH_TOKEN` cannot be an environment secret that allows only `main`:
   Dependency Review runs on `pull_request`, on the `refs/pull/<number>/merge` ref.
-  Do not grant it as an organization secret either:
-  that grant also gives it to the other repositories of the grant.
+- `CLAUDE_CODE_OAUTH_TOKEN` is an organization secret of `perfective` with the "Selected repositories" visibility.
+  Grant it only to the repositories that run the Claude workflows:
+  `ts.build`, `eslint-config`, `eslint-config-angular`, `eslint-config-react`, and `ts.common`.
+  In a granted repository, the workflows can read it the same as a repository secret.
+  Thus, a grant to a repository that runs no Claude workflow only adds exposure.
+  Do not use the "All repositories" or "Private repositories" visibility:
+  each new repository would get the token.
+  One token serves all the granted repositories.
+  After a leak, rotate it and update the organization secret.
+  Do not also store it as a repository secret.
+  A repository secret takes precedence over an organization secret with the same name,
+  so a rotation of the organization secret would not reach that repository.
 - The `npm` environment of [Publish](.github/workflows/publish.yaml) has no secrets.
   The job publishes through GitHub OIDC.
 
@@ -851,9 +861,9 @@ Expected results:
 - The `cursor-review` environment secrets are `["CURSOR_REVIEW_TOKEN"]`.
 - The `issue-queue` environment secrets are `["ISSUE_QUEUE_TOKEN"]`.
 - The `npm` environment secrets are `[]`.
-- The repository secrets include `CLAUDE_CODE_OAUTH_TOKEN`,
+- The repository secrets do not include any of the three secrets.
+- The organization secrets that are granted to this repository include `CLAUDE_CODE_OAUTH_TOKEN`,
   and do not include `CURSOR_REVIEW_TOKEN` or `ISSUE_QUEUE_TOKEN`.
-- The organization secrets that are granted to this repository do not include any of the three secrets.
 
 The last command lists the organization secrets that are shared with the repository
 (`GET /repos/{owner}/{repo}/actions/organization-secrets`).
@@ -868,6 +878,9 @@ Then ask an organization owner to check the grants, in one of these ways:
   run `gh api orgs/perfective/actions/secrets/<name>/repositories --jq '[.repositories[].full_name]'`.
   A secret with the `all` visibility is granted to each repository,
   and a secret with the `private` visibility to each private and internal repository.
+
+`CLAUDE_CODE_OAUTH_TOKEN` must have the `selected` visibility,
+and its repositories must be the five repositories that run the Claude workflows.
 
 For the Cursor setup, refer to the verify step of [the Cursor review spec](specs/cursor-review.adoc).
 
@@ -1222,7 +1235,7 @@ The maintainer must examine each of these changes.
 - When the head changes a watched file, the job labels the PR `workflow-change` and fails.
   The step summary lists the changed files and the commits that change them.
 - `watched_path` in `reusable-workflow-change.yaml` is the only list of watched paths.
-- If nobody expected the change, rotate `CLAUDE_CODE_OAUTH_TOKEN` and the other repository secrets.
+- If nobody expected the change, rotate `CLAUDE_CODE_OAUTH_TOKEN` and the other secrets of the repository.
 - The job uses `pull_request_target`, so it runs from the default branch (`main`),
   also when the pull request targets a feature or backport branch.
   It never checks out or runs PR code, and it uses no secrets.
