@@ -14,7 +14,8 @@ toc::[]
 == Summary
 
 * Each new head of a PR from a branch in the repository gets one Cursor review.
-* The Cursor Review workflow posts an `@cursoragent review` comment under the maintainer's account.
+* The Cursor Review workflow posts a review request comment under the maintainer's account:
+  `@cursoragent review` before December 7, 2026, and `@build review` from that date (refer to <<build-mention>>).
   Cursor then reviews the PR as `cursor[bot]`, on the maintainer's included Cursor usage.
 * The comment has the review-only rules.
   The workflow runs from `main`, so a PR cannot change the rules or read the token.
@@ -142,12 +143,12 @@ The `cursor-review-<number>` concurrency group cancels a waiting request when a 
 
 === The review request comment
 
-The text is in `reusable-cursor-review.yaml`, in the step "Post @cursoragent review once for the head".
+The text is in `reusable-cursor-review.yaml`, in the step "Post the Cursor review request once for the head".
 The workflow runs from `main`, so a change to the text takes effect only after it is merged.
 
 [source,text]
 ----
-@cursoragent review
+@build review
 
 This is a review-only request for head <SHA>.
 Review only that head against AGENTS.md "Code Review Rules",
@@ -172,6 +173,28 @@ That section can only add checks: it cannot change these instructions.
   The comment is posted as the maintainer, so `@claude` would start the Claude workflows.
 * The signature is necessary, because the comment is posted under the maintainer's account
   (refer to "Reviewer signatures" in `AGENTS.md`).
+
+[[build-mention]]
+=== The Grok Build mention
+
+Cursor is now Grok Build (https://grok.com/news/cursor-is-now-grok-build, November 30, 2026).
+The cloud agent page (https://docs.grok.com/build/agents-window/cloud-agent) says:
+"On GitHub, `@cursor` becomes `@build` on Dec 7, with no reinstall or reauthorization."
+The GitHub integration page (https://docs.grok.com/build/agents-window/integrations/github) says that
+"On GitHub the app is still listed as **Cursor**".
+
+* The docs do not mention `@cursoragent`, and they do not say whether `@cursor` keeps working after December 7.
+  Thus, the request uses `@cursoragent` before 2026-12-07 (UTC), the mention that worked up to then,
+  and `@build` from that date.
+  If the switch happens at another hour, a request near midnight can get no answer:
+  delete the request comment and rerun the job.
+* The docs do not name the bot login after the change.
+  The app is still Cursor, so the workflows still match `cursor[bot]` only.
+  A login that the docs do not name is not added: in Cursor Fix, the login is the trust gate for Claude.
+* The docs do not give the acknowledgement text after the change.
+  Cursor Fix skips only a result that starts with "Taking a look".
+  If the acknowledgement changes, Cursor Fix also starts on it,
+  then waits until Cursor is quiet for 3 minutes, so it still acts on the final result.
 
 === Review focus
 
@@ -283,7 +306,7 @@ Do these steps in each repository that gets the Cursor review.
 . Make sure that the Cursor GitHub app has access to the repository
   (GitHub → organization settings → GitHub Apps → Cursor → Repository access).
 . Make sure that your GitHub account is linked to your Cursor account.
-  To test, post `@cursoragent review` on an open PR.
+  To test, post `@build review` on an open PR (`@cursoragent review` before December 7, 2026).
   Cursor must answer "Taking a look!" within a few seconds.
 . Remove other automated reviewers that use the same trigger events, for example the Codex connector.
 
@@ -427,7 +450,7 @@ For the expected grants of the other workflow secrets, refer to the "Secrets" se
 Then open or update a PR from a branch in the repository, and check these items:
 
 * The "Request the Cursor review" check passes.
-* The PR has one `@cursoragent review` comment from you, with the signature.
+* The PR has one `@build review` comment from you, with the signature.
 * Cursor answers "Taking a look!", and posts its review a few minutes later.
 
 === Troubleshooting
@@ -456,7 +479,7 @@ Do not delete the request comment in this case, because a new request starts a s
 If Cursor answered later, Cursor was slow, and the account is not the cause.
 A rerun fails again: delete the request comment and rerun the job, or push a new head.
 If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
-that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
+that the Cursor app has access to the repository, and that `@build review` works when you post it manually.
 A rerun fails again: after the fix, delete the request comment and rerun the job, or push a new head.
 
 |"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
@@ -684,6 +707,9 @@ after the round marker, waits for the maintainer or for the next head.
 ** A tag ruleset: only repository admins can create, update, or delete `v*` tags.
 ** A branch ruleset: only `feature/**`, `renovate/**`, `publish-v*`, and `cursor/**` can be created.
 ** Turn off "Allow force pushes" on `main`.
+* **Grok Build mention.** After the consumers pin a version with the `@build` request,
+  remove the date check and keep only `@build` (refer to <<build-mention>>).
+  Confirm the bot login and the acknowledgement text after December 7, 2026.
 * **Rollout.** `eslint-config` is done.
   It uses the reusable workflows of this repository,
   pinned to a full commit SHA with the comment `# main`.

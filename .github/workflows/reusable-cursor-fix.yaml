@@ -721,7 +721,7 @@ jobs:
                       You cannot post comments, replies, or labels yourself.
                       Never rewrite history.
                       Never edit `.github/`, `.claude/`, or `.mcp.json`.
-                      Do not write `@claude` or `@cursoragent` in a comment or a reply.
+                      Do not write `@claude`, `@cursor`, `@cursoragent`, or `@build` in a comment or a reply.
                       Cursor reviews your commit on its own.
                   # No merge or rebase: those commits cannot go through the signed-commit tool.
                   # No local commit or push either: they are unsigned, and `main` requires signed commits.
@@ -961,8 +961,9 @@ jobs:
                           echo "::warning::Skipped a reply to comment ${id}: it is not a saved Cursor finding."
                           continue
                       fi
-                      # A mention starts another agent.
-                      if grep -q -i -E '@(claude|cursoragent)' <<< "${body}"; then
+                      # A mention starts another agent. `@cursor` also matches `@cursoragent`.
+                      # Grok Build (formerly Cursor) answers `@build` on GitHub from 2026-12-07.
+                      if grep -q -i -E '@(claude|cursor|build)' <<< "${body}"; then
                           echo "::warning::Skipped the reply to comment ${id}: it mentions an agent."
                           continue
                       fi
