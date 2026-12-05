@@ -27,8 +27,12 @@ Do not make up a rule audit, a metadata snapshot, or a migration guide.
 - Do not add a dependency, remove a dependency, or change the `package.json` scripts,
   unless the maintainer asks.
   These changes are **NEEDS HUMAN**.
-- Do not use `npm install --save-exact`, `--force`, or `--legacy-peer-deps`.
+- Do not use `npm install --save-exact` or `--legacy-peer-deps`.
   Edit the ranges, and then run `npm install` to make the lockfile agree.
+- `npm install --force` is only for packages that must move together past the peer ranges of their old versions
+  (refer to step 4 of the skill).
+  The committed lockfile must install with a plain `npm ci`, and `npm ls --all` must report no `invalid` package.
+- `--legacy-peer-deps` ignores all peer ranges, so it hides a conflict instead of resolving it.
 
 ## TypeScript
 

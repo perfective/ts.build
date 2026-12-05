@@ -110,7 +110,22 @@ Missing notes do not mean "no changes".
 - With Renovate: make sure that each pin and the lockfile have the new version.
   If only the lockfile changed and a pin has the old version, the PR has a defect.
   Fix it in a follow-up commit.
-- Do not use `--save-exact`, `--force`, or `--legacy-peer-deps`.
+- Do not use `--save-exact` or `--legacy-peer-deps`.
+- `npm install --force` is allowed only for a change that updates packages together,
+  when the old versions of these packages have peer ranges that exclude the new versions
+  (for example, a TypeScript major update with `ts-jest`).
+  npm cannot move a package and the peers of its old version in one resolve, so `npm install` fails with `ERESOLVE`.
+  In this case, do these steps:
+    1.  Set the new ranges of each package in `package.json`.
+    2.  Run `npm install --force`.
+    3.  Run `npm ls --all`.
+        It must report no `invalid` package.
+        If the final tree still has a package outside a peer range, the update must wait: report **NEEDS HUMAN**.
+    4.  Run `npm ci`.
+        It must pass without `--force`.
+    5.  Run the full verification.
+- `--force` only gets npm past the old peer ranges while it makes the lockfile.
+  The committed `package.json` and `package-lock.json` must install with plain `npm ci` and `npm install`.
 
 ## 5. Make the configuration changes
 
@@ -239,16 +254,18 @@ It runs when Renovate opens or updates the PR, or when a maintainer adds the `cl
 Before the skill starts, the workflow checks out the PR branch and runs `npm ci` or `npm install`.
 
 If both `npm ci` and `npm install` fail, the prompt tells you.
-Then the dependencies are not installed, and the commit tools are off.
+Then the dependencies are not installed.
 In this case, do these steps:
 
 1.  Run `npm install` to see the error.
-2.  Report the error as **NEEDS HUMAN**.
+2.  If step 4 allows `npm install --force` for this error, follow its steps.
+    Commit only when each of its checks passes, and continue the review.
+3.  Otherwise, report the error as **NEEDS HUMAN**.
     Name the update that must be merged first.
     The sequence check in step 1 finds this update.
-3.  Do not commit.
+    Do not commit.
     Do not use `--force` or `--legacy-peer-deps` to avoid the error.
-4.  Skip the steps that commit or verify.
+    Skip the steps that commit or verify.
     In the report, write which checks did not run.
 
 In CI, these rules also apply:
