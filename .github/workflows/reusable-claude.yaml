@@ -49,7 +49,12 @@ jobs:
         # the action checks write access again.
         # Release issues and Publish PRs are handled by `publish-pr.yaml`.
         # Skip an issue labeled `release`, or titled `Release <package-name> v...`,
-        # and a PR titled `Publish v...`, so the two workflows do not both start.
+        # so the two workflows do not both start.
+        # These filters apply only to issues: a PR comment always reaches the branch check,
+        # so a release PR that Claude opened for an issue gets the request, also with the `release` label.
+        # A Publish PR is a `publish-vX.Y.Z` branch in this repository, and the "Find the lock" step skips it.
+        # The title does not select it: a release PR that Claude opened for an issue (`feature/issue-<number>-...`)
+        # can have the title `Publish vX.Y.Z`, and it is a Claude issue PR.
         if: >-
             (github.event_name == 'issues'
                 && !contains(github.event.issue.labels.*.name, 'release')
@@ -58,9 +63,9 @@ jobs:
                     || contains(github.event.issue.body, '@claude')
                     && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)))
             || (github.event_name == 'issue_comment'
-                && !contains(github.event.issue.labels.*.name, 'release')
-                && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name))
-                && !(github.event.issue.pull_request && startsWith(github.event.issue.title, 'Publish v'))
+                && (github.event.issue.pull_request
+                    || !contains(github.event.issue.labels.*.name, 'release')
+                    && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name)))
                 && contains(github.event.comment.body, '@claude')
                 && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
         runs-on: ubuntu-latest
@@ -71,6 +76,8 @@ jobs:
             claude-pr: ${{ steps.lock.outputs.claude-pr }}
             # A PR from a fork: `allow_fork_prs` refuses it, and the action stops without a `conclusion` output.
             fork: ${{ steps.lock.outputs.fork }}
+            # A Publish PR (a `publish-vX.Y.Z` branch in this repository): `publish-pr.yaml` handles it.
+            publish: ${{ steps.lock.outputs.publish }}
         permissions:
             pull-requests: read
 
@@ -89,12 +96,20 @@ jobs:
                   lock="${NUMBER}"
                   claude_pr=
                   fork=false
+                  publish=false
                   if [ "${IS_PR}" = "true" ]; then
                       pull="$(gh api "/repos/${REPO}/pulls/${NUMBER}")"
                       # A deleted fork has no `head.repo`, and it counts as a fork.
                       fork="$(jq -r --arg repo "${REPO}" '.head.repo.full_name != $repo' <<<"${pull}")"
                       if [ "${fork}" = "true" ]; then
                           echo "::notice::PR #${NUMBER} is from a fork, so Claude does not run on it."
+                      fi
+                      # The branch pattern that `publish-pr.yaml` accepts.
+                      head_ref="$(jq -r --arg repo "${REPO}" \
+                          'select(.head.repo.full_name == $repo) | .head.ref' <<<"${pull}")"
+                      if [[ "${head_ref}" =~ ^publish-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+                          publish=true
+                          echo "::notice::PR #${NUMBER} is a Publish PR, so the Publish PR workflow handles it."
                       fi
                       issue="$(jq -r --arg repo "${REPO}" '
                           select(.user.login == "claude[bot]" and .head.repo.full_name == $repo)
@@ -109,12 +124,13 @@ jobs:
                       echo "lock=${lock}"
                       echo "claude-pr=${claude_pr}"
                       echo "fork=${fork}"
+                      echo "publish=${publish}"
                   } >> "${GITHUB_OUTPUT}"
 
     claude:
         name: Work on the issue or PR
         needs: resolve
-        if: needs.resolve.outputs.fork != 'true'
+        if: needs.resolve.outputs.fork != 'true' && needs.resolve.outputs.publish != 'true'
         # One writer per issue or PR at a time (with the PR that Claude opened for the issue); a newer request waits.
         # Cursor Fix and Dependency Review use the same group, so they never write to the same branch together.
         concurrency:
