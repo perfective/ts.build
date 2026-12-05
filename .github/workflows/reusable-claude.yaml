@@ -50,6 +50,8 @@ jobs:
         # Release issues and Publish PRs are handled by `publish-pr.yaml`.
         # Skip an issue labeled `release`, or titled `Release <package-name> v...`,
         # so the two workflows do not both start.
+        # These filters apply only to issues: a PR comment always reaches the branch check,
+        # so a release PR that Claude opened for an issue gets the request, also with the `release` label.
         # A Publish PR is a `publish-vX.Y.Z` branch in this repository, and the "Find the lock" step skips it.
         # The title does not select it: a release PR that Claude opened for an issue (`feature/issue-<number>-...`)
         # can have the title `Publish vX.Y.Z`, and it is a Claude issue PR.
@@ -61,8 +63,9 @@ jobs:
                     || contains(github.event.issue.body, '@claude')
                     && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)))
             || (github.event_name == 'issue_comment'
-                && !contains(github.event.issue.labels.*.name, 'release')
-                && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name))
+                && (github.event.issue.pull_request
+                    || !contains(github.event.issue.labels.*.name, 'release')
+                    && !startsWith(github.event.issue.title, format('Release {0} v', inputs.package-name)))
                 && contains(github.event.comment.body, '@claude')
                 && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
         runs-on: ubuntu-latest

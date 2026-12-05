@@ -896,6 +896,7 @@ The jobs are in [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml)
 
 The general Claude workflow skips issues with the `release` label,
 issues with a title that starts with `Release @perfective/build v`, and Publish PRs.
+The label and the title skip only issues: a PR comment always reaches the branch check.
 The branch selects a Publish PR (`publish-vX.Y.Z` in this repository), not the title.
 A PR that Claude opened for an issue (`feature/issue-<number>-...`) is a Claude issue PR,
 also when its title is `Publish vX.Y.Z`.

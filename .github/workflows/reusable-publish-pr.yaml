@@ -101,7 +101,6 @@ jobs:
                           'select(.head.repo.full_name == $repo) | .head.ref' <<<"${pull}")"
                       if [[ ! "${head_ref}" =~ ^publish-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
                           echo "::notice::PR #${NUMBER} is not a Publish PR (a publish-vX.Y.Z branch in ${REPO})."
-                          echo "::notice::The general Claude workflow handles the request."
                           exit 0
                       fi
                       version="${BASH_REMATCH[1]}"
