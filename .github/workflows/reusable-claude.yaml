@@ -209,9 +209,47 @@ jobs:
                   isolated_npm() {
                       env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
                   }
-                  if isolated_npm ci --ignore-scripts || isolated_npm install --ignore-scripts; then
+                  # Keep the output of `npm install`: only an `ERESOLVE` error can need `npm install --force`.
+                  install_log="${RUNNER_TEMP}/npm-install.log"
+                  installed=false
+                  if isolated_npm ci --ignore-scripts; then
+                      installed=true
+                  elif isolated_npm install --ignore-scripts > "${install_log}" 2>&1; then
+                      cat "${install_log}"
+                      installed=true
+                  else
+                      cat "${install_log}"
+                  fi
+                  if [ "${installed}" = true ]; then
                       echo "note=The dependencies are installed." >> "${GITHUB_OUTPUT}"
                       echo "failed=false" >> "${GITHUB_OUTPUT}"
+                  elif grep -Eq '^npm (error|ERR!) code ERESOLVE$' "${install_log}"; then
+                      echo "::warning::npm could not resolve the peer dependencies. Claude reports the error."
+                      note="Both \`npm ci\` and \`npm install\` failed with \`ERESOLVE\`,"
+                      note="${note} so the dependencies are not installed."
+                      note="${note} Run \`npm install\` to see the error."
+                      note="${note} When the \`update-dependency\` skill allows \`npm install --force\` for this error"
+                      note="${note} (for example, a \`@perfective/build\` update that raises its peer ranges),"
+                      note="${note} follow its steps: change the ranges in \`package.json\`,"
+                      note="${note} run \`npm install --force\`,"
+                      note="${note} check that \`npm ls --all\` reports no \`invalid\` package,"
+                      note="${note} check that \`npm ci\` passes,"
+                      note="${note} and run the full verification."
+                      note="${note} Commit only when each of these checks passes."
+                      note="${note} Otherwise, do not commit anything in this run,"
+                      note="${note} \`package-lock.json\` included,"
+                      note="${note} and any other instruction to commit does not apply:"
+                      note="${note} report the error as **NEEDS HUMAN** with what has to change first"
+                      note="${note} (for example, a peer dependency that needs another update to land first)."
+                      note="${note} Do not use \`--legacy-peer-deps\`."
+                      {
+                          echo "note=${note}"
+                          echo "failed=true"
+                          # The commit tools stay on: Claude can commit an update that the skill makes with `--force`.
+                          # The note also goes into the system prompt (the Claude workflow has no prompt input).
+                          # Single quotes: the note has backticks and no single quotes.
+                          echo "claude-args=--append-system-prompt '${note}'"
+                      } >> "${GITHUB_OUTPUT}"
                   else
                       echo "::warning::npm could not install the dependencies. Claude reports the error."
                       note="Both \`npm ci\` and \`npm install\` failed, so the dependencies are not installed,"
@@ -325,7 +363,8 @@ jobs:
                   # No merge or rebase: those commits cannot go through the signed-commit tool.
                   # No local commit or push either: they are unsigned, and `main` requires signed commits.
                   # On an issue with an open Claude PR, the first step also takes away the commit tools.
-                  # An install failure takes away the commit tools and says what to report (empty otherwise).
+                  # An install failure says when to commit and what to report (empty otherwise).
+                  # A failure other than `ERESOLVE` also takes away the commit tools.
                   # `--permission-mode default`: only the allowed tools run, and the headless run denies the others.
                   # The action default is auto mode, where a safety review can pass a tool that no rule covers.
                   claude_args: |
@@ -336,7 +375,11 @@ jobs:
                       --allowedTools
                       "Edit(./**)"
                       "Write(./**)"
+                      "Bash(npm ci)"
+                      "Bash(npm ci --ignore-scripts)"
                       "Bash(npm install)"
+                      "Bash(npm install --force)"
+                      "Bash(npm update:*)"
                       "Bash(npm outdated)"
                       "Bash(npm ls:*)"
                       "Bash(npm view:*)"

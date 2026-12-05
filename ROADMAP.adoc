@@ -32,6 +32,14 @@ also when the workflows did not change.
 The pilot did not use that comment, so that case did not occur.
 A separate repository avoids it.
 Choose before the rollout below.
+* Before `ts.common` pins a version of the reusable workflows with the `npm install --force` path,
+change the "Running in CI" section of its `update-dependency` skill in the same PR:
+after an `ERESOLVE` failure, a `@perfective/build` update that raises its peer ranges
+follows "Dependency updates" in its `AGENTS.md` and commits,
+instead of **NEEDS HUMAN** with no commit.
+Its clean-install check (`npm ci --ignore-scripts`) and `npm update <package>` are in the allow-lists.
+Otherwise, the skill and the workflow note conflict.
+Do the same in each other caller whose skill forbids `--force`.
 * Roll the callers out to `ts.common`, `eslint-config-angular`, and `eslint-config-react`.
 Each repository first needs the signed-tag release process,
 the `npm` environment, npm trusted publishing,

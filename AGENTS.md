@@ -153,6 +153,9 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
   Do not put a period at the end.
   Most commits need only a title.
 - Make one dependency change in each commit.
+  The exception is packages that must move together past the peer ranges of their old versions
+  (refer to the `update-dependency` skill):
+  each commit must install with a plain `npm ci`, so they go in one commit.
   Select the verb from the version change of the dependency:
     - Patch update: `Patch <package> to v<X.Y.Z>`.
     - Minor update: `Update`.
@@ -918,8 +921,19 @@ Comments from anyone else are only input.
 - Claude CI uses the signed GitHub API commit tool.
   The workflows do not permit `git commit`, `git push`, `git merge`, `git rebase`, or `git pull`.
 - Claude can run `npm run lint`, `npm run lint:build`, and `npm run dist`.
-- If `npm ci` and `npm install` both fail, report the error as **NEEDS HUMAN**.
-  Do not commit the work.
+- Claude can run `npm ci`, `npm ci --ignore-scripts`, `npm install`, `npm install --force`, and `npm update`.
+  The jobs set `npm_config_ignore_scripts`, so these commands do not run scripts.
+- If `npm ci` and `npm install` both fail, the install step reads the output of `npm install`.
+    - When npm reports `code ERESOLVE`, the commit tools stay on.
+      When the `update-dependency` skill allows `npm install --force` for the error
+      (for example, a `@perfective/build` update in a consumer that raises its peer ranges),
+      Claude follows its steps and commits only when `npm ls --all` reports no `invalid` package,
+      a plain `npm ci` passes, and the full verification passes.
+      Otherwise, Claude reports the error as **NEEDS HUMAN** and does not commit the work.
+      Only the prompt stops that commit.
+    - For any other error (for example, a registry outage), the commit tools are off,
+      and Claude reports the error as **NEEDS HUMAN**.
+    - `--legacy-peer-deps` stays prohibited.
 - For dependency or config work on Renovate PRs, use `update-dependency`.
 
 ### Dependency Review
