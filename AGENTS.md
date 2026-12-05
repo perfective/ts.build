@@ -896,6 +896,13 @@ The jobs are in [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml)
 
 The general Claude workflow skips issues with the `release` label,
 issues with a title that starts with `Release @perfective/build v`, and Publish PRs.
+The branch selects a Publish PR (`publish-vX.Y.Z` in this repository), not the title.
+A PR that Claude opened for an issue (`feature/issue-<number>-...`) is a Claude issue PR,
+also when its title is `Publish vX.Y.Z`.
+The general Claude workflow handles its requests,
+and the Publish PR workflow ends its `prepare` job without a version and without a failure.
+A Publish PR keeps its `Publish vX.Y.Z` title:
+the Publish PR workflow selects a PR comment by that title, so with another title neither workflow takes the request.
 To start the [release workflow](#release-process) from an issue,
 give the open issue a valid `Release @perfective/build vX.Y.Z` title and add the `claude` label.
 Use `@claude` on an open Publish PR to request a follow-up.
