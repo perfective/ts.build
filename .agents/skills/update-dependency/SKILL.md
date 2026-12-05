@@ -29,7 +29,8 @@ Do not run `npm test`, and do not update a rule snapshot.
 
 ## 1. Check the sequence
 
-Update one dependency in each commit, in this sequence:
+Update one dependency in each commit, in this sequence.
+The exception is packages that must move together with `npm install --force` (refer to step 4).
 
 1.  `typescript`
 2.  Babel (`@babel/core`, `gulp-babel`)
@@ -126,6 +127,10 @@ Missing notes do not mean "no changes".
     5.  Run the full verification.
 - `--force` only gets npm past the old peer ranges while it makes the lockfile.
   The committed `package.json` and `package-lock.json` must install with plain `npm ci` and `npm install`.
+- Put the packages that move together in one commit:
+  a commit with only one of them fails a clean `npm ci`.
+  Name the package that needs the others in the title (for example, `typescript`),
+  and list each other package with its new range in the body.
 
 ## 5. Make the configuration changes
 
@@ -181,6 +186,7 @@ After `npm run lint`, examine `git diff`.
 ## 7. Commit
 
 Make one commit for the dependency.
+Packages that move together with `npm install --force` go in the same commit (refer to step 4).
 Select the verb from the SemVer level of the version change: `Patch`, `Update`, or `Upgrade`.
 For more information, refer to "Commit message" in `references/decisions.md`.
 

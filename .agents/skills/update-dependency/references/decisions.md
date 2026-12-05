@@ -95,6 +95,10 @@ Select the verb in the title from the SemVer level of the version change: `Patch
 Do not use backticks in the title, for example `Update @babel/core to v7.29.6`.
 A lock file maintenance PR has the title `Refresh the lockfile` and no body.
 
+For packages that move together with `npm install --force`,
+name the package that needs the others in the title,
+and list each other package with its new range in the body.
+
 Add a body only for a configuration change or a behavior change that consumers can see.
 Write one list item for each change.
 In the body, put backticks around package names and option names.
