@@ -17,7 +17,8 @@ When the user asks to review a pull request, comment on the PR first, then summa
 
 Do not finish a review in chat only.
 
-For a review that the Cursor Review workflow requests (`@cursoragent review` with a `cursor-review` marker),
+For a review that the Cursor Review workflow requests
+(`@cursoragent review` or `@build review` with a `cursor-review` marker),
 follow the instructions in that comment: post one COMMENT review and change nothing.
 End the review with a blank line and `*Written by Cursor*`, as "Reviewer signatures" in `AGENTS.md` describes.
 
