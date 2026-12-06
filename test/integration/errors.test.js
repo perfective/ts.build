@@ -3,11 +3,13 @@ import { describe, it } from 'node:test';
 
 import { runBuild } from './fixture.js';
 
+const partialOutputTodo =
+    'A build that fails in a later step keeps the output of the earlier steps in dist/ (refer to ROADMAP.adoc)';
 const configErrorTodo =
     'The build logs an error in the TypeScript config (TS6053), and exits with code 0 (refer to ROADMAP.adoc)';
 
 // The build of a fixture with an error in the source or in the TypeScript config.
-// A failed build can leave the output of its earlier steps in dist/ (refer to ROADMAP.adoc).
+// A failed build must leave no dist/, so a release cannot publish a partial package.
 describe('a package build with an error', () => {
     it('fails on a type error in the source, and leaves no output', async () => {
         const result = await runBuild('esm', {
@@ -19,7 +21,7 @@ describe('a package build with an error', () => {
         assert.equal(result.dist, null);
     });
 
-    it('fails on a type error in a later compile step', async () => {
+    it('fails on a type error in a later compile step, and leaves no output', async t => {
         // "import.meta" is an error only in the CommonJS step (TS1343).
         const result = await runBuild('dual', {
             'src/math/sum.ts': content => `${content}export const where: string = import.meta.url;\n`,
@@ -27,6 +29,13 @@ describe('a package build with an error', () => {
 
         assert.notEqual(result.code, 0);
         assert.match(result.log, /TS1343/u);
+        // Delete this branch when a failed build removes the output of its earlier steps.
+        // Today, dist/ keeps the ".js" files of the ESM step, which runs before the CommonJS step.
+        if (result.dist?.length > 0 && result.dist.every(file => file.endsWith('.js'))) {
+            t.todo(partialOutputTodo);
+            return;
+        }
+        assert.equal(result.dist, null);
     });
 
     it('fails on an error in the TypeScript config', async t => {
@@ -45,5 +54,6 @@ describe('a package build with an error', () => {
         }
         assert.notEqual(result.code, 0);
         assert.match(result.log, /TS6053/u);
+        assert.equal(result.dist, null);
     });
 });

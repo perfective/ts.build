@@ -224,6 +224,6 @@ A fix of the declaration extensions does not change this: it needs `.d.cts` file
 The `dual` integration fixture has a `todo` test for it.
 * A build that fails in a later step keeps the output of the earlier steps in `dist/`
 (for example, the ESM files when the CommonJS step fails).
-This is accepted: the build exits with a nonzero code, so a release script stops before it publishes `dist/`.
-The integration tests check the exit code of a failed build, and not its partial output.
-A build that fails in the first compile step leaves no `dist/` (`noEmitOnError` and the `clean` task).
+A failed build must leave no `dist/`, so a release cannot publish a partial package.
+A build that fails in the first compile step already leaves no `dist/` (`noEmitOnError` and the `clean` task).
+`test/integration/errors.test.js` has a `todo` test for the failure in a later step.
