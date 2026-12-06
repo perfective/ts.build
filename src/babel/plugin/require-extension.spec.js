@@ -38,4 +38,8 @@ describe('babelPluginRequireExtension', () => {
     it('keeps a require with an argument that is not a string literal', () => {
         assert.equal(transform('var a = require(name);'), 'var a = require(name);');
     });
+
+    it('keeps a require without arguments', () => {
+        assert.equal(transform('var a = require();'), 'var a = require();');
+    });
 });
