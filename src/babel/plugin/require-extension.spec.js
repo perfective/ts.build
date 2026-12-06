@@ -20,6 +20,23 @@ describe('babelPluginRequireExtension', () => {
         assert.equal(transform("const b = require('../file');"), 'const b = require("../file.cjs");');
     });
 
+    it('adds the ".cjs" extension to a relative require that does not initialize a variable', () => {
+        assert.equal(transform("require('./file');"), 'require("./file.cjs");');
+        assert.equal(
+            transform("var a = __importDefault(require('./file'));"),
+            'var a = __importDefault(require("./file.cjs"));',
+        );
+        assert.equal(transform("exports.ns = require('./file');"), 'exports.ns = require("./file.cjs");');
+        assert.equal(
+            transform("Promise.resolve().then(() => require('./file'));"),
+            'Promise.resolve().then(() => require("./file.cjs"));',
+        );
+    });
+
+    it('keeps a package require that does not initialize a variable', () => {
+        assert.equal(transform("require('package');"), "require('package');");
+    });
+
     it('keeps a relative require that has a JavaScript extension', () => {
         assert.equal(transform("var a = require('./file.js');"), "var a = require('./file.js');");
         assert.equal(transform("var a = require('./file.cjs');"), "var a = require('./file.cjs');");

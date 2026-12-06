@@ -122,7 +122,8 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
     - When `outDir` is set, `gulp-typescript` gives a filename in the output tree.
       Thus, on a clean build, the plugin cannot find the directory, and `./dir` becomes `./dir.<ext>`.
 - Use `babelPluginRequireExtension` directly.
-  It changes variable initializers, for example `var x = require('./y')`.
+  It changes each `require()` call with a relative string literal,
+  for example `var x = require('./y')` and `__importDefault(require('./y'))`.
   For known limits, refer to [ROADMAP.adoc](ROADMAP.adoc).
 
 ## Documentation
