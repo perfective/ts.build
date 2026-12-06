@@ -16,6 +16,7 @@ import {
     requireSpecifiers,
     settle,
     specifiersWithoutExtension,
+    staleFiles,
     typeCheck,
 } from './fixture.js';
 
@@ -24,6 +25,8 @@ const esmDirectoryImportTodo =
 const cjsDirectoryImportTodo =
     'The CommonJS build turns a directory import ("../math") into "../math.cjs" (refer to ROADMAP.adoc)';
 const dynamicImportTodo = 'The ESM build keeps a dynamic import ("./sum") without an extension (refer to ROADMAP.adoc)';
+const bareParentImportTodo =
+    'The build keeps a bare parent import (".."), and the ESM loader does not import a directory (refer to ROADMAP.adoc)';
 const declarationExtensionTodo =
     'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)';
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
@@ -75,6 +78,10 @@ describe('a dual package build', () => {
                 'nested/index.js',
                 'nested/package.json',
                 'package.json',
+                'parent/index.cjs',
+                'parent/index.d.ts',
+                'parent/index.js',
+                'parent/package.json',
                 'text/case.cjs',
                 'text/case.d.ts',
                 'text/case.js',
@@ -130,8 +137,22 @@ describe('a dual package build', () => {
             }
         });
 
-        it('adds the extension of the module system to each relative import of each module', () => {
-            assert.deepEqual(specifiersWithoutExtension(fixture.dist), []);
+        it('adds the extension of the module system to each relative import of each module', t => {
+            const missing = specifiersWithoutExtension(fixture.dist);
+
+            // Delete this branch when the build adds the extension to the bare parent import.
+            if (JSON.stringify(missing) === JSON.stringify(['parent/index.cjs: ..', 'parent/index.js: ..'])) {
+                t.todo(bareParentImportTodo);
+                return;
+            }
+            assert.deepEqual(missing, []);
+        });
+
+        it('removes the output of an earlier build', () => {
+            assert.deepEqual(
+                staleFiles.filter(file => file.startsWith('dist/') && fs.existsSync(path.join(fixture.project, file))),
+                [],
+            );
         });
 
         it('keeps the documentation comments in the declarations', () => {
@@ -164,7 +185,9 @@ describe('a dual package build', () => {
                 license: 'MIT',
                 type: 'module',
                 sideEffects: false,
+                engines: { node: '>=22' },
                 scripts: {},
+                dependencies: { '@fixture/vendor': '1.0.0' },
                 main: './index.cjs',
                 module: './index.js',
                 types: './index.d.ts',
@@ -181,25 +204,37 @@ describe('a dual package build', () => {
                         import: './nested/index.js',
                         require: './nested/index.cjs',
                     },
+                    './parent': {
+                        types: './parent/index.d.ts',
+                        import: './parent/index.js',
+                        require: './parent/index.cjs',
+                    },
                     './text': { types: './text/index.d.ts', import: './text/index.js', require: './text/index.cjs' },
                 },
             });
-            assert.deepEqual(Object.keys(json.exports), ['.', './imports', './math', './nested', './text']);
-            assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import', 'require']);
+            assert.deepEqual(Object.keys(json.exports), ['.', './imports', './math', './nested', './parent', './text']);
+            for (const [entry, conditions] of Object.entries(json.exports)) {
+                assert.deepEqual(Object.keys(conditions), ['types', 'import', 'require'], entry);
+            }
         });
 
         it('writes a package.json for each sub-package', () => {
-            assert.deepEqual(readJson(path.join(fixture.dist, 'math/package.json')), {
-                name: '@fixture/dual/math',
-                type: 'module',
-                main: './index.cjs',
-                module: './index.js',
-                types: './index.d.ts',
-                exports: {
-                    '.': { types: './index.d.ts', import: './index.js', require: './index.cjs' },
-                },
-                sideEffects: false,
-            });
+            for (const name of ['imports', 'math', 'nested', 'parent', 'text']) {
+                const json = readJson(path.join(fixture.dist, `${name}/package.json`));
+
+                assert.deepEqual(json, {
+                    name: `@fixture/dual/${name}`,
+                    type: 'module',
+                    main: './index.cjs',
+                    module: './index.js',
+                    types: './index.d.ts',
+                    exports: {
+                        '.': { types: './index.d.ts', import: './index.js', require: './index.cjs' },
+                    },
+                    sideEffects: false,
+                });
+                assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import', 'require'], name);
+            }
         });
     });
 
@@ -345,10 +380,12 @@ describe('a dual package build', () => {
         });
 
         it('does not export the internal modules', async () => {
-            await assert.rejects(
-                importModule(fixture.consumer, '@fixture/dual/math/sum'),
-                /ERR_PACKAGE_PATH_NOT_EXPORTED/u,
-            );
+            for (const specifier of ['@fixture/dual/math/sum', '@fixture/dual/math/sum.js']) {
+                await assert.rejects(importModule(fixture.consumer, specifier), /ERR_PACKAGE_PATH_NOT_EXPORTED/u);
+            }
+            for (const specifier of ['@fixture/dual/math/sum', '@fixture/dual/math/sum.cjs']) {
+                await assert.rejects(requireModule(fixture.consumer, specifier), /ERR_PACKAGE_PATH_NOT_EXPORTED/u);
+            }
         });
 
         it('imports a sub-package with a directory import', async t => {
@@ -360,6 +397,29 @@ describe('a dual package build', () => {
                 return;
             }
             assert.deepEqual(esm, { value: { file: 'nested/index.js', value: 2 } });
+        });
+
+        it('imports a sub-package with a bare parent import', async t => {
+            const esm = await settle(importModule(fixture.consumer, '@fixture/dual/parent', 'module.sum(1, 1)'));
+
+            // Delete this branch when the build adds the extension to the bare parent import.
+            if (/ERR_UNSUPPORTED_DIR_IMPORT[^\n]*\/dist\/' is not supported/u.test(esm.error?.stderr)) {
+                t.todo(bareParentImportTodo);
+                return;
+            }
+            assert.deepEqual(esm, { value: { file: 'parent/index.js', value: 2 } });
+        });
+
+        it('requires a sub-package with a bare parent import', async () => {
+            assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/parent', 'module.sum(1, 1)'), {
+                file: 'parent/index.cjs',
+                value: 2,
+            });
+            // The "require('..')" loads the "main" file of "dist/package.json".
+            assert.deepEqual(
+                (await requiredFiles(fixture.consumer, '@fixture/dual/parent')).filter(file => !file.endsWith('.cjs')),
+                [],
+            );
         });
 
         it('requires a sub-package with a directory import', async t => {
@@ -431,6 +491,27 @@ describe('a dual package build', () => {
                 return;
             }
             assert.equal(diagnostics, '');
+        });
+
+        it('type-checks a consumer that reads the sub-package manifests ("node10" ignores "exports")', async () => {
+            assert.equal(
+                await typeCheck(
+                    fixture.consumer,
+                    [
+                        "import { answer } from '@fixture/dual';",
+                        "import { Operation, sum } from '@fixture/dual/math';",
+                        "import { sum as parentSum } from '@fixture/dual/parent';",
+                        "import { greet, lower } from '@fixture/dual/text';",
+                        '',
+                        'export const add: Operation = sum;',
+                        'export const words: string[] = [greet(lower("A")), String(add(answer, parentSum(1, 1)))];',
+                        '',
+                    ].join('\n'),
+                    { module: 'commonjs', moduleResolution: 'node10', ignoreDeprecations: '6.0' },
+                    'cts',
+                ),
+                '',
+            );
         });
     });
 });

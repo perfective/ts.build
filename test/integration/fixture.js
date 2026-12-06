@@ -13,6 +13,12 @@ const gulpBin = path.join(root, 'node_modules', 'gulp', 'bin', 'gulp.js');
 const tscBin = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 
 /**
+ * The output of an earlier build in a fixture: the "clean" task of the fixture must remove it.
+ * `dist/math/` also changes the output: the ESM build resolves a directory import to an existing directory.
+ */
+export const staleFiles = ['dist/stale.js', 'dist/math/stale.js', 'stale.tsbuildinfo'];
+
+/**
  * Copies the fixture project into a temporary directory and builds it with the Gulp CLI.
  *
  * The fixture installs this repository's `dist/` as `@perfective/build`,
@@ -20,23 +26,9 @@ const tscBin = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
  * A consumer project next to it installs the built fixture package by name.
  */
 export async function buildFixture(name) {
-    if (!fs.existsSync(path.join(root, 'dist', 'package.json'))) {
-        throw new Error('The integration tests need the built package: run `npm run dist` first.');
-    }
-
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `perfective-build-${name}-`)));
+    const directory = temporaryDirectory(name);
     try {
-        const source = path.join(fixtures, name);
-        const project = path.join(directory, name);
-        // Skip the output and the dependencies of a fixture that was built in place.
-        fs.cpSync(source, project, {
-            recursive: true,
-            filter: file => !['dist', 'node_modules'].includes(path.relative(source, file)),
-        });
-        link(project, '@perfective/build', path.join(root, 'dist'));
-        link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
-        // A dependency of the fixtures: the build must keep its package imports unchanged.
-        link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
+        const project = copyFixture(name, directory);
         await build(name, project);
 
         const { name: packageName } = readJson(path.join(project, 'package.json'));
@@ -50,6 +42,7 @@ export async function buildFixture(name) {
 
         return {
             packageName,
+            project,
             dist: path.join(project, 'dist'),
             consumer,
             cleanup: () => fs.rmSync(directory, { recursive: true, force: true }),
@@ -58,6 +51,58 @@ export async function buildFixture(name) {
         fs.rmSync(directory, { recursive: true, force: true });
         throw error;
     }
+}
+
+/**
+ * Copies the fixture project into a temporary directory, changes its files, and runs the Gulp CLI.
+ * Use it for a build that must fail: it returns the exit code, the log, and the files in `dist/` (or `null`),
+ * and removes the directory.
+ *
+ * @param {Record<string, (content: string) => string>} changes - The changes of the files of the fixture.
+ */
+export async function runBuild(name, changes) {
+    const directory = temporaryDirectory(name);
+    try {
+        const project = copyFixture(name, directory);
+        for (const [file, change] of Object.entries(changes)) {
+            const filepath = path.join(project, file);
+            fs.writeFileSync(filepath, change(fs.readFileSync(filepath, 'utf-8')));
+        }
+        const { code, log } = await run(process.execPath, [gulpBin, '--no-color'], { cwd: project }).then(
+            ({ stdout, stderr }) => ({ code: 0, log: `${stdout}${stderr}` }),
+            error => ({ code: error.code, log: `${error.stdout}${error.stderr}` }),
+        );
+        const dist = path.join(project, 'dist');
+        return { code, log, dist: fs.existsSync(dist) ? files(dist) : null };
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+function temporaryDirectory(name) {
+    if (!fs.existsSync(path.join(root, 'dist', 'package.json'))) {
+        throw new Error('The integration tests need the built package: run `npm run dist` first.');
+    }
+    return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `perfective-build-${name}-`)));
+}
+
+function copyFixture(name, directory) {
+    const source = path.join(fixtures, name);
+    const project = path.join(directory, name);
+    // Skip the output and the dependencies of a fixture that was built in place.
+    fs.cpSync(source, project, {
+        recursive: true,
+        filter: file => !['dist', 'node_modules'].includes(path.relative(source, file)),
+    });
+    for (const file of staleFiles) {
+        fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+        fs.writeFileSync(path.join(project, file), 'export {};\n');
+    }
+    link(project, '@perfective/build', path.join(root, 'dist'));
+    link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
+    // A dependency of the fixtures: the build must keep its package imports unchanged.
+    link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
+    return project;
 }
 
 async function build(name, project) {
@@ -208,6 +253,7 @@ function packagePath(consumer, specifier, file) {
  * the build keeps it unchanged, so a `.cjs` file can require a `.js` file (refer to `requiredFiles`).
  * The dynamic imports of a `.js` file are not checked:
  * the ESM build keeps them without an extension (refer to ROADMAP.adoc).
+ * A relative specifier starts with `./` or `../`, or it is `.` or `..`.
  */
 export function specifiersWithoutExtension(dist) {
     return files(dist).flatMap(file => {
@@ -218,7 +264,7 @@ export function specifiersWithoutExtension(dist) {
               ? staticImportSpecifiers(code)
               : [];
         return specifiers
-            .filter(specifier => /^\.{1,2}\//u.test(specifier) && !/\.[cm]?js$/u.test(specifier))
+            .filter(specifier => /^\.{1,2}(?:\/|$)/u.test(specifier) && !/\.[cm]?js$/u.test(specifier))
             .map(specifier => `${file}: ${specifier}`);
     });
 }

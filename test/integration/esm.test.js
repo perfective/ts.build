@@ -12,6 +12,7 @@ import {
     readJson,
     requireModule,
     specifiersWithoutExtension,
+    staleFiles,
     typeCheck,
 } from './fixture.js';
 
@@ -58,6 +59,20 @@ describe('an ESM-only package build', () => {
             assert.deepEqual(specifiersWithoutExtension(fixture.dist), []);
         });
 
+        it('removes the output of an earlier build and the TypeScript build info', () => {
+            assert.deepEqual(
+                staleFiles.filter(file => fs.existsSync(path.join(fixture.project, file))),
+                [],
+            );
+        });
+
+        it('removes the comments from the JavaScript output', () => {
+            assert.doesNotMatch(
+                fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.js'), 'utf-8'),
+                /already has the "\.js" extension/u,
+            );
+        });
+
         it('keeps the documentation comments in the declarations', () => {
             assert.match(
                 fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.d.ts'), 'utf-8'),
@@ -68,14 +83,18 @@ describe('an ESM-only package build', () => {
 
     describe('package.json', () => {
         it('exports the root and the manual exports, without "main" and "require"', () => {
-            assert.deepEqual(readJson(path.join(fixture.dist, 'package.json')), {
+            const json = readJson(path.join(fixture.dist, 'package.json'));
+
+            assert.deepEqual(json, {
                 name: '@fixture/esm',
                 version: '1.0.0',
                 description: 'An ESM-only package, built like @perfective/eslint-config',
                 license: 'MIT',
                 type: 'module',
                 sideEffects: false,
+                engines: { node: '>=22' },
                 scripts: {},
+                dependencies: { '@fixture/vendor': '1.0.0' },
                 module: './index.js',
                 types: './index.d.ts',
                 files: ['**/package.json', '**/*.js', '**/*.d.ts'],
@@ -84,6 +103,9 @@ describe('an ESM-only package build', () => {
                     './alpha': { import: './config/alpha/index.js', types: './config/alpha/index.d.ts' },
                 },
             });
+            // The manual exports keep the order of their conditions.
+            assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import']);
+            assert.deepEqual(Object.keys(json.exports['./alpha']), ['import', 'types']);
         });
 
         it('keeps the sub-package package.json that the gulpfile writes after the build', () => {
@@ -120,6 +142,12 @@ describe('an ESM-only package build', () => {
                 file: 'config/alpha/index.js',
                 value: { level: 'warn' },
             });
+        });
+
+        it('does not export the internal modules', async () => {
+            for (const specifier of ['@fixture/esm/level', '@fixture/esm/config/alpha/index.js']) {
+                await assert.rejects(importModule(fixture.consumer, specifier), /ERR_PACKAGE_PATH_NOT_EXPORTED/u);
+            }
         });
 
         it('does not resolve a require', async () => {
@@ -185,6 +213,24 @@ describe('an ESM-only package build', () => {
             }
             // No build gives the correct type error yet: replace this line with an assertion of that error.
             assert.fail(`The type check of the require has unexpected diagnostics:\n${diagnostics}`);
+        });
+
+        it('type-checks a consumer that reads the sub-package manifest ("node10" ignores "exports")', async () => {
+            assert.equal(
+                await typeCheck(
+                    fixture.consumer,
+                    [
+                        "import { name, type AlphaConfig } from '@fixture/esm';",
+                        "import { alpha } from '@fixture/esm/alpha';",
+                        '',
+                        "export const values: [string, AlphaConfig] = [name, alpha('warn')];",
+                        '',
+                    ].join('\n'),
+                    { module: 'commonjs', moduleResolution: 'node10', ignoreDeprecations: '6.0' },
+                    'cts',
+                ),
+                '',
+            );
         });
     });
 });

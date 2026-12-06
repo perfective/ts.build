@@ -194,6 +194,13 @@ for example an `extends` that does not resolve (TS6053).
 `gulp-typescript` writes the error to the log and builds with the default compiler options,
 and the Gulp CLI exits with code 0.
 A type error in the source fails the build.
+`test/integration/errors.test.js` checks both, with a `todo` test for the error in the config.
+* The Babel plugins do not change the bare `'.'` and `'..'` specifiers (`relativePathPattern` needs a `/`).
+The ESM output keeps `from '..'`, and the import fails with `ERR_UNSUPPORTED_DIR_IMPORT`.
+The CommonJS output keeps `require('..')`, which works only when the directory has a `package.json`
+with `"main": "./index.cjs"` (as `dist/` and the sub-packages have).
+Otherwise, it loads `index.js` (the ES module) through `require(esm)`.
+The `parent` sub-package of the `dual` integration fixture has `todo` tests for it.
 * `babelPluginImportExtension` does not change dynamic imports:
 `import('./x')` keeps the specifier without an extension in the ESM output and fails at runtime.
 The CommonJS output gets `require('./x.cjs')`.

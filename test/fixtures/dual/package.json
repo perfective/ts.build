@@ -5,8 +5,14 @@
     "license": "MIT",
     "type": "module",
     "sideEffects": false,
+    "engines": {
+        "node": ">=22"
+    },
     "scripts": {
         "build": "gulp"
+    },
+    "dependencies": {
+        "@fixture/vendor": "1.0.0"
     },
     "devDependencies": {
         "@perfective/build": "*"
