@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
     buildFixture,
@@ -11,6 +12,7 @@ import {
     importSpecifiers,
     readJson,
     requireModule,
+    settle,
     snapshot,
     specifiersWithoutExtension,
     staleFiles,
@@ -35,6 +37,8 @@ describe('an ESM-only package build', () => {
                 'alpha/package.json',
                 'config/alpha/index.d.ts',
                 'config/alpha/index.js',
+                'config/beta/index.d.ts',
+                'config/beta/index.js',
                 'index.d.ts',
                 'index.js',
                 'level.d.ts',
@@ -93,7 +97,7 @@ describe('an ESM-only package build', () => {
 
     describe('package.json', () => {
         it('exports the root and the manual exports, without "main" and "require"', () => {
-            const json = readJson(path.join(fixture.dist, 'package.json'));
+            const { exports, ...json } = readJson(path.join(fixture.dist, 'package.json'));
 
             assert.deepEqual(json, {
                 name: '@fixture/esm',
@@ -106,19 +110,29 @@ describe('an ESM-only package build', () => {
                 engines: { node: '>=22' },
                 scripts: {},
                 dependencies: { '@fixture/cjs': '1.0.0', '@fixture/vendor': '1.0.0' },
-                peerDependencies: { eslint: '^9.0.0' },
-                peerDependenciesMeta: { eslint: { optional: true } },
+                peerDependencies: { '@fixture/peer': '1.0.0' },
+                peerDependenciesMeta: { '@fixture/peer': { optional: true } },
                 module: './index.js',
                 types: './index.d.ts',
                 files: ['**/package.json', '**/*.js', '**/*.d.ts'],
-                exports: {
-                    '.': { types: './index.d.ts', import: './index.js' },
-                    './alpha': { import: './config/alpha/index.js', types: './config/alpha/index.d.ts' },
-                },
             });
-            // The manual exports keep the order of their conditions.
-            assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import']);
-            assert.deepEqual(Object.keys(json.exports['./alpha']), ['import', 'types']);
+            // The current exports: the root, and the manual exports with the order of their conditions.
+            // The "types" condition outside "import" is a known limitation (refer to ROADMAP.adoc),
+            // so each entry can also have the "types" and "default" conditions under "import".
+            const entries = {
+                '.': { types: './index.d.ts', import: './index.js' },
+                './alpha': { import: './config/alpha/index.js', types: './config/alpha/index.d.ts' },
+                './beta': { types: './config/beta/index.d.ts', import: './config/beta/index.js' },
+            };
+            assert.deepEqual(Object.keys(exports), Object.keys(entries));
+            for (const [entry, conditions] of Object.entries(entries)) {
+                const importOnly = { import: { types: conditions.types, default: conditions.import } };
+                const [actual, expected] = isDeepStrictEqual(exports[entry], importOnly)
+                    ? [exports[entry].import, importOnly.import]
+                    : [exports[entry], conditions];
+                // The entries also check the order of the conditions.
+                assert.deepEqual(Object.entries(actual), Object.entries(expected), entry);
+            }
         });
 
         it('keeps the sub-package package.json that the gulpfile writes after the build', () => {
@@ -161,8 +175,27 @@ describe('an ESM-only package build', () => {
             // The default import of a CommonJS package is its module.exports, not module.exports.default.
             assert.deepEqual(
                 await importModule(fixture.consumer, '@fixture/esm/alpha', '[module.separator, module.mark]'),
-                { file: 'config/alpha/index.js', value: ['/', '!'] },
+                { file: 'config/alpha/index.js', value: [path.sep, '!'] },
             );
+        });
+
+        it('imports the root without an optional peer dependency, and a sub-path that imports it', async () => {
+            // The default consumer does not install the optional peer dependency.
+            assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm', 'module.name'), {
+                file: 'index.js',
+                value: '@fixture/esm',
+            });
+            const missing = await settle(importModule(fixture.consumer, '@fixture/esm/beta', 'module.beta()'));
+            assert.match(
+                missing.error?.stderr ?? '',
+                /ERR_MODULE_NOT_FOUND[^\n]*Cannot find package '@fixture\/peer'/u,
+            );
+
+            const consumer = fixture.createConsumer('consumer-with-peer', ['@fixture/peer']);
+            assert.deepEqual(await importModule(consumer, '@fixture/esm/beta', 'module.beta()'), {
+                file: 'config/beta/index.js',
+                value: 'beta!',
+            });
         });
 
         it('does not export the internal modules', async () => {
@@ -193,6 +226,24 @@ describe('an ESM-only package build', () => {
         it('type-checks a consumer with the "bundler" module resolution', async () => {
             assert.equal(
                 await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }),
+                '',
+            );
+        });
+
+        it('rejects an invalid call with the "bundler" module resolution', async () => {
+            // TypeScript reports an unused "@ts-expect-error" directive (TS2578) when the declarations accept the call.
+            const invalid = [
+                "import { alpha } from '@fixture/esm';",
+                '',
+                '// @ts-expect-error The level is "error" or "warn".',
+                "alpha('info');",
+                '// @ts-expect-error The configuration is not a string.',
+                "export const config: string = alpha('warn');",
+                '',
+            ].join('\n');
+
+            assert.equal(
+                await typeCheck(fixture.consumer, invalid, { module: 'esnext', moduleResolution: 'bundler' }),
                 '',
             );
         });
@@ -257,6 +308,28 @@ describe('an ESM-only package build', () => {
                 ),
                 '',
             );
+        });
+    });
+});
+
+// A second build in the same directory after a change of the source.
+describe('an ESM-only package rebuild after a change of the source', () => {
+    let fixture;
+
+    before(async () => {
+        fixture = await buildFixture('esm', {
+            changes: { 'src/level.ts': content => content.replace("= 'error'", "= 'warn'") },
+        });
+    });
+
+    after(() => {
+        fixture?.cleanup();
+    });
+
+    it('builds the changed value', async () => {
+        assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm', 'module.alpha()'), {
+            file: 'index.js',
+            value: { level: 'warn' },
         });
     });
 });

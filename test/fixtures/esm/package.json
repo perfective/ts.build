@@ -20,14 +20,15 @@
         "@fixture/vendor": "1.0.0"
     },
     "peerDependencies": {
-        "eslint": "^9.0.0"
+        "@fixture/peer": "1.0.0"
     },
     "peerDependenciesMeta": {
-        "eslint": {
+        "@fixture/peer": {
             "optional": true
         }
     },
     "devDependencies": {
+        "@fixture/peer": "1.0.0",
         "@perfective/build": "*"
     }
 }

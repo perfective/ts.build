@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
     buildFixture,
+    commonJsSpecifiers,
     evaluate,
     files,
     hasOnlyMissingExtensionErrors,
@@ -14,7 +15,6 @@ import {
     readJson,
     requiredFiles,
     requireModule,
-    requireSpecifiers,
     settle,
     snapshot,
     specifiersWithoutExtension,
@@ -105,7 +105,8 @@ describe('a dual package build', () => {
         });
 
         it('adds the extension to each relative file import, and keeps the package imports', t => {
-            // The correct specifiers of each module: the ESM imports and the CommonJS requires.
+            // The correct specifiers of each module: the ESM imports,
+            // and the CommonJS requires and dynamic imports (a dynamic import can stay native or become a require).
             const expected = {
                 // A side-effect import ('./sum'), an import with the extension ('./sum.js'),
                 // and a dynamic import ('./sum').
@@ -156,7 +157,7 @@ describe('a dual package build', () => {
             for (const [module, [esm, cjs]] of Object.entries(expected)) {
                 for (const [file, specifiers, correct] of [
                     [`${module}.js`, importSpecifiers, esm],
-                    [`${module}.cjs`, requireSpecifiers, cjs],
+                    [`${module}.cjs`, commonJsSpecifiers, cjs],
                 ]) {
                     const actual = specifiers(fs.readFileSync(path.join(fixture.dist, file), 'utf-8'));
                     if (!isDeepStrictEqual(actual, correct)) {
@@ -218,6 +219,16 @@ describe('a dual package build', () => {
         it('removes the comments from the JavaScript output', () => {
             assert.doesNotMatch(fs.readFileSync(path.join(fixture.dist, 'math/sum.js'), 'utf-8'), /Returns the sum/u);
             assert.doesNotMatch(fs.readFileSync(path.join(fixture.dist, 'math/sum.cjs'), 'utf-8'), /Returns the sum/u);
+        });
+
+        it('copies the license and the readme without a change', () => {
+            for (const file of ['LICENSE', 'README.md']) {
+                assert.deepEqual(
+                    fs.readFileSync(path.join(fixture.dist, file)),
+                    fs.readFileSync(path.join(fixture.project, file)),
+                    file,
+                );
+            }
         });
 
         it('converts the documentation', () => {
@@ -405,7 +416,7 @@ describe('a dual package build', () => {
             // Delete this branch when the ESM build adds the extension to the dynamic imports.
             if (
                 /ERR_MODULE_NOT_FOUND/u.test(esm.error?.stderr)
-                && /Cannot find module '[^']*\/dist\/imports\/sum' /u.test(esm.error?.stderr)
+                && /Cannot find module '[^']*[\\/]@fixture[\\/]dual[\\/]imports[\\/]sum' /u.test(esm.error?.stderr)
             ) {
                 t.todo(dynamicImportTodo);
                 return;
@@ -481,7 +492,7 @@ describe('a dual package build', () => {
             const esm = await settle(importModule(fixture.consumer, '@fixture/dual/nested', 'module.sum(1, 1)'));
 
             // Delete this branch when the ESM build resolves the directory imports.
-            if (/Cannot find module '[^']*\/dist\/math\.js'/u.test(esm.error?.stderr)) {
+            if (/Cannot find module '[^']*[\\/]@fixture[\\/]dual[\\/]math\.js'/u.test(esm.error?.stderr)) {
                 t.todo(esmDirectoryImportTodo);
                 return;
             }
@@ -492,7 +503,9 @@ describe('a dual package build', () => {
             const esm = await settle(importModule(fixture.consumer, '@fixture/dual/parent', 'module.sum(1, 1)'));
 
             // Delete this branch when the build adds the extension to the bare parent import.
-            if (/ERR_UNSUPPORTED_DIR_IMPORT[^\n]*\/dist\/' is not supported/u.test(esm.error?.stderr)) {
+            if (
+                /ERR_UNSUPPORTED_DIR_IMPORT[^\n]*[\\/]@fixture[\\/]dual[\\/]' is not supported/u.test(esm.error?.stderr)
+            ) {
                 t.todo(bareParentImportTodo);
                 return;
             }
@@ -548,6 +561,27 @@ describe('a dual package build', () => {
         it('type-checks a consumer with the "bundler" module resolution', async () => {
             assert.equal(
                 await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }),
+                '',
+            );
+        });
+
+        it('rejects an invalid call with the "bundler" module resolution', async () => {
+            // TypeScript reports an unused "@ts-expect-error" directive (TS2578) when the declarations accept the call.
+            const invalid = [
+                "import { sum } from '@fixture/dual';",
+                "import { word } from '@fixture/dual/text';",
+                '',
+                '// @ts-expect-error The arguments are numbers.',
+                "sum(1, '2');",
+                '// @ts-expect-error The sum is a number.',
+                'export const total: string = sum(1, 2);',
+                '// @ts-expect-error The argument is a string.',
+                'word(1);',
+                '',
+            ].join('\n');
+
+            assert.equal(
+                await typeCheck(fixture.consumer, invalid, { module: 'esnext', moduleResolution: 'bundler' }),
                 '',
             );
         });
@@ -625,5 +659,47 @@ describe('a dual package build', () => {
                 '',
             );
         });
+    });
+});
+
+// A second build in the same directory after a change of the source.
+describe('a dual package rebuild after a change of the source', () => {
+    let fixture;
+
+    before(async () => {
+        fixture = await buildFixture('dual', {
+            changes: { 'src/index.ts': content => content.replace('answer: number = 42', 'answer: number = 43') },
+            removals: ['src/parent'],
+        });
+    });
+
+    after(() => {
+        fixture?.cleanup();
+    });
+
+    it('builds the changed value', async () => {
+        assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual', 'module.answer'), {
+            file: 'index.js',
+            value: 43,
+        });
+        assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual', 'module.answer'), {
+            file: 'index.cjs',
+            value: 43,
+        });
+    });
+
+    it('removes the files and the export of a removed sub-package', async () => {
+        assert.deepEqual(
+            files(fixture.dist).filter(file => file.startsWith('parent/')),
+            [],
+        );
+        assert.deepEqual(Object.keys(readJson(path.join(fixture.dist, 'package.json')).exports), [
+            '.',
+            './imports',
+            './math',
+            './nested',
+            './text',
+        ]);
+        await assert.rejects(importModule(fixture.consumer, '@fixture/dual/parent'), /ERR_PACKAGE_PATH_NOT_EXPORTED/u);
     });
 });

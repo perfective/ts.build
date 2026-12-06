@@ -1412,6 +1412,10 @@ Each test file runs in its own process, so a test can change the working directo
       the `package.json` files, `import` and `require` of each entry point in a consumer project,
       the files that a `require` loads, and a `tsc` check of an ES module and a CommonJS consumer.
       Each fixture builds two times in the same directory, and the tests check the second build.
+      Another build changes the source before the second build, and checks the changed output.
+    - The consumer project installs the package that `npm pack` creates from `dist/`,
+      outside the build tree of the fixture, with only the fixture packages that it declares in `dependencies`.
+      A test that needs an optional peer dependency creates another consumer with it.
       `errors.test.js` checks that a build with an error fails.
       A consumer process fails the test when it writes to stderr, for example a warning of Node.js.
     - The assertions in `test/integration/*.test.js` must pass without changes after the Gulp and Babel removal

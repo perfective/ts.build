@@ -22,6 +22,11 @@ export default gulp.series(
                 import: './config/alpha/index.js',
                 types: './config/alpha/index.d.ts',
             },
+            // A sub-path that imports an optional peer dependency.
+            './beta': {
+                types: './config/beta/index.d.ts',
+                import: './config/beta/index.js',
+            },
         },
     ),
     build.file.createJsonFile('./dist/alpha/package.json', {

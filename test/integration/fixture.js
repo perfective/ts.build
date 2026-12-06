@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,16 @@ const gulpBin = path.join(root, 'node_modules', 'gulp', 'bin', 'gulp.js');
 const tscBin = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 
 /**
+ * The packages of `test/fixtures/` that a fixture package can depend on, by name.
+ * A consumer installs the declared runtime dependencies of a built package from here.
+ */
+const fixturePackages = {
+    '@fixture/cjs': path.join(fixtures, 'cjs'),
+    '@fixture/peer': path.join(fixtures, 'peer'),
+    '@fixture/vendor': path.join(fixtures, 'vendor'),
+};
+
+/**
  * The output of an earlier build in a fixture: the "clean" task of the fixture must remove it.
  * `dist/math/` also changes the output: the ESM build resolves a directory import to an existing directory.
  */
@@ -23,34 +33,42 @@ export const staleFiles = ['dist/stale.js', 'dist/math/stale.js', 'stale.tsbuild
  * The second build runs in the same directory, as in a consumer project,
  * so a build that depends on the state of an earlier build (for example, an incremental build) fails the tests.
  * The tests check the output of the second build, and `firstBuild` has the output of the first build.
+ * With `rebuild`, the second build runs after a change of the source:
+ * the changes of the files, and the files and directories to remove.
  *
  * The fixture installs this repository's `dist/` as `@perfective/build`,
  * so the build uses the published exports map, as a consumer does.
- * A consumer project next to it installs the built fixture package by name.
+ * A consumer project next to it installs the packed fixture package (refer to `installConsumer()`).
+ *
+ * @param {{ changes?: Record<string, (content: string) => string>, removals?: string[] }} [rebuild]
  */
-export async function buildFixture(name) {
+export async function buildFixture(name, rebuild) {
     const directory = temporaryDirectory(name);
     try {
         const project = copyFixture(name, directory);
         await build(name, project);
         const firstBuild = snapshot(path.join(project, 'dist'));
+        if (rebuild) {
+            changeFiles(project, rebuild.changes ?? {});
+            for (const file of rebuild.removals ?? []) {
+                fs.rmSync(path.join(project, file), { recursive: true });
+            }
+        }
         await build(name, project);
 
         const { name: packageName } = readJson(path.join(project, 'package.json'));
-        const consumer = path.join(directory, 'consumer');
-        fs.mkdirSync(consumer);
-        fs.writeFileSync(
-            path.join(consumer, 'package.json'),
-            JSON.stringify({ name: 'consumer', private: true, type: 'module' }),
-        );
-        link(consumer, packageName, path.join(project, 'dist'));
+        const dist = path.join(project, 'dist');
+        const tarball = await pack(dist, directory);
+        const createConsumer = (consumerName, packages = []) =>
+            installConsumer(path.join(directory, consumerName), packageName, tarball, packages);
 
         return {
             packageName,
             project,
-            dist: path.join(project, 'dist'),
+            dist,
             firstBuild,
-            consumer,
+            consumer: createConsumer('consumer'),
+            createConsumer,
             cleanup: () => fs.rmSync(directory, { recursive: true, force: true }),
         };
     } catch (error) {
@@ -70,13 +88,16 @@ export async function runBuild(name, changes) {
     const directory = temporaryDirectory(name);
     try {
         const project = copyFixture(name, directory);
-        for (const [file, change] of Object.entries(changes)) {
-            const filepath = path.join(project, file);
-            fs.writeFileSync(filepath, change(fs.readFileSync(filepath, 'utf-8')));
-        }
+        changeFiles(project, changes);
         const { code, log } = await run(process.execPath, [gulpBin, '--no-color'], { cwd: project }).then(
             ({ stdout, stderr }) => ({ code: 0, log: `${stdout}${stderr}` }),
-            error => ({ code: error.code, log: `${error.stdout}${error.stderr}` }),
+            error => {
+                // A build that does not exit with a code (for example, a killed process) is not a result.
+                if (typeof error.code !== 'number') {
+                    throw error;
+                }
+                return { code: error.code, log: `${error.stdout}${error.stderr}` };
+            },
         );
         const dist = path.join(project, 'dist');
         return { code, log, dist: fs.existsSync(dist) ? files(dist) : null };
@@ -90,6 +111,13 @@ function temporaryDirectory(name) {
         throw new Error('The integration tests need the built package: run `npm run dist` first.');
     }
     return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `perfective-build-${name}-`)));
+}
+
+function changeFiles(project, changes) {
+    for (const [file, change] of Object.entries(changes)) {
+        const filepath = path.join(project, file);
+        fs.writeFileSync(filepath, change(fs.readFileSync(filepath, 'utf-8')));
+    }
 }
 
 function copyFixture(name, directory) {
@@ -106,11 +134,55 @@ function copyFixture(name, directory) {
     }
     link(project, '@perfective/build', path.join(root, 'dist'));
     link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
-    // A dependency of the fixtures: the build must keep its package imports unchanged.
-    link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
-    // A CommonJS dependency of the fixtures: the build must keep its default import unchanged.
-    link(project, '@fixture/cjs', path.join(fixtures, 'cjs'));
+    // The dependencies of the fixtures: the build must keep their package imports unchanged.
+    // "@fixture/cjs" is a CommonJS package: the build must keep its default import unchanged.
+    // "@fixture/peer" is an optional peer dependency.
+    for (const [packageName, target] of Object.entries(fixturePackages)) {
+        link(project, packageName, target);
+    }
     return project;
+}
+
+/**
+ * Packs the built package with npm, as a release publishes it, and returns the path of the tarball.
+ */
+async function pack(dist, directory) {
+    // "npm run" sets the path of the npm CLI. Without it, run "npm" from the PATH.
+    const [command, args] = process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath]] : ['npm', []];
+    const { stdout } = await run(
+        command,
+        [...args, 'pack', '--json', '--ignore-scripts', '--pack-destination', directory],
+        { cwd: dist, shell: process.platform === 'win32' && !process.env.npm_execpath },
+    );
+    return path.join(directory, JSON.parse(stdout)[0].filename);
+}
+
+/**
+ * Creates an ES module consumer project that installs the packed package
+ * from a copy outside of the build tree of the fixture, as `npm install` does.
+ * The consumer also installs each fixture package that the built package declares in "dependencies",
+ * and the other given fixture packages (for example, an optional peer dependency).
+ *
+ * @param {string[]} packages - The names of the other fixture packages to install.
+ */
+function installConsumer(consumer, packageName, tarball, packages) {
+    const location = path.join(consumer, 'node_modules', ...packageName.split('/'));
+    fs.mkdirSync(location, { recursive: true });
+    fs.writeFileSync(
+        path.join(consumer, 'package.json'),
+        JSON.stringify({ name: 'consumer', private: true, type: 'module' }),
+    );
+    // npm packs the files into a "package/" directory.
+    execFileSync('tar', ['-xzf', tarball, '-C', location, '--strip-components=1']);
+
+    const { dependencies = {} } = readJson(path.join(location, 'package.json'));
+    for (const dependency of [...Object.keys(dependencies), ...packages]) {
+        if (!(dependency in fixturePackages)) {
+            throw new Error(`The fixture package "${dependency}" does not exist.`);
+        }
+        link(consumer, dependency, fixturePackages[dependency]);
+    }
+    return consumer;
 }
 
 async function build(name, project) {
@@ -161,11 +233,13 @@ function staticImportSpecifiers(code) {
 }
 
 /**
- * Returns the sorted specifiers of the `require()` calls with a string literal in the code.
+ * Returns the sorted specifiers of the modules that a CommonJS module loads:
+ * the `require()` calls and the dynamic imports (`import('...')`) with a string literal.
+ * TypeScript compiles a dynamic import to a `require()`, but a native `import()` loads the same module.
  * Matches either quote style, so the check does not depend on the printer of the build.
  */
-export function requireSpecifiers(code) {
-    return [...code.matchAll(/\brequire\(\s*(["'])(.+?)\1\s*\)/gu)].map(match => match[2]).sort();
+export function commonJsSpecifiers(code) {
+    return [...code.matchAll(/\b(?:require|import)\(\s*(["'])(.+?)\1\s*\)/gu)].map(match => match[2]).sort();
 }
 
 /**
@@ -265,7 +339,8 @@ function packagePath(consumer, specifier, file) {
 
 /**
  * Returns the relative specifiers of the modules that do not have the extension of their module system:
- * `.js` for the static imports in a `.js` file, and `.cjs` for the `require()` calls in a `.cjs` file.
+ * `.js` for the static imports in a `.js` file,
+ * and `.cjs` for the `require()` calls and the dynamic imports in a `.cjs` file.
  * A relative specifier starts with `./` or `../`, or it is `.` or `..`.
  * Thus, a `.js` specifier in a `.cjs` file is missing the `.cjs` extension: its `require()` loads an ES module.
  * The dynamic imports of a `.js` file are not checked:
@@ -274,7 +349,7 @@ function packagePath(consumer, specifier, file) {
 export function specifiersWithoutExtension(dist) {
     return files(dist).flatMap(file => {
         const [specifiers, extension] = file.endsWith('.cjs')
-            ? [requireSpecifiers, '.cjs']
+            ? [commonJsSpecifiers, '.cjs']
             : file.endsWith('.js')
               ? [staticImportSpecifiers, '.js']
               : [() => [], ''];
@@ -330,9 +405,17 @@ export async function typeCheck(consumer, source, compilerOptions, extension = '
         }),
     );
     try {
-        await run(process.execPath, [tscBin, '--project', config, '--pretty', 'false'], { cwd: consumer });
-        return '';
+        const { stdout, stderr } = await run(process.execPath, [tscBin, '--project', config, '--pretty', 'false'], {
+            cwd: consumer,
+        });
+        return `${stdout}${stderr}`.trim();
     } catch (error) {
-        return `${error.stdout}${error.stderr}`.trim();
+        const diagnostics = `${error.stdout ?? ''}${error.stderr ?? ''}`.trim();
+        // A failed check exits with a code and reports the diagnostics.
+        // Any other failure (for example, a killed process, or an exit without diagnostics) is not a result.
+        if (typeof error.code !== 'number' || diagnostics === '') {
+            throw error;
+        }
+        return diagnostics;
     }
 }
