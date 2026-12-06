@@ -197,7 +197,13 @@ A type error in the source fails the build.
 * `babelPluginImportExtension` does not change dynamic imports:
 `import('./x')` keeps the specifier without an extension in the ESM output and fails at runtime.
 The CommonJS output gets `require('./x.cjs')`.
-No integration fixture has a dynamic import.
+In the `dual` integration fixture, "imports a module with a dynamic import" is a `todo` test for the ESM call,
+and "requires a module with a dynamic import" checks the CommonJS call.
+* `babelPluginRequireExtension` keeps a relative specifier that already has an extension,
+so `import { x } from './x.js'` becomes `require('./x.js')` in the CommonJS output,
+and Node.js loads the ES module `x.js` with `require(esm)`.
+The `dual` integration fixture checks this output.
 * The `exports` of an ESM-only package list the `types` condition first, outside the `import` condition.
 Thus, a CommonJS TypeScript consumer with `"moduleResolution": "nodenext"` type-checks an import of the package,
 but the `require()` fails at runtime with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+The `esm` integration fixture has a `todo` test for it.

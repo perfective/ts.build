@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'node:test';
 
 import {
     buildFixture,
+    evaluate,
     files,
     hasOnlyMissingExtensionErrors,
     importModule,
@@ -22,6 +23,7 @@ const esmDirectoryImportTodo =
     'The ESM build turns a directory import ("../math") into "../math.js" on a clean build (refer to ROADMAP.adoc)';
 const cjsDirectoryImportTodo =
     'The CommonJS build turns a directory import ("../math") into "../math.cjs" (refer to ROADMAP.adoc)';
+const dynamicImportTodo = 'The ESM build keeps a dynamic import ("./sum") without an extension (refer to ROADMAP.adoc)';
 const declarationExtensionTodo =
     'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)';
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
@@ -45,6 +47,13 @@ describe('a dual package build', () => {
                 'LICENSE',
                 'README.md',
                 'docs.html',
+                'imports/index.cjs',
+                'imports/index.d.ts',
+                'imports/index.js',
+                'imports/package.json',
+                'imports/sum.cjs',
+                'imports/sum.d.ts',
+                'imports/sum.js',
                 'index.cjs',
                 'index.d.ts',
                 'index.js',
@@ -84,6 +93,15 @@ describe('a dual package build', () => {
 
         it('adds the extension to each relative file import, and keeps the package imports', () => {
             const expected = {
+                // A side-effect import ('./sum'), an import with the extension ('./sum.js'),
+                // and a dynamic import ('./sum').
+                // The ESM build keeps the dynamic import without an extension (refer to ROADMAP.adoc),
+                // and the CommonJS build keeps the ".js" extension, so its require loads the ES module.
+                'imports/index': [
+                    ['./sum', './sum.js', './sum.js'],
+                    ['./sum.cjs', './sum.cjs', './sum.js'],
+                ],
+                'imports/sum': [[], []],
                 'index': [
                     ['./math/sum.js', './text/greet.js', './text/index.js'],
                     ['./math/sum.cjs', './text/greet.cjs', './text/index.cjs'],
@@ -152,6 +170,11 @@ describe('a dual package build', () => {
                 types: './index.d.ts',
                 exports: {
                     '.': { types: './index.d.ts', import: './index.js', require: './index.cjs' },
+                    './imports': {
+                        types: './imports/index.d.ts',
+                        import: './imports/index.js',
+                        require: './imports/index.cjs',
+                    },
                     './math': { types: './math/index.d.ts', import: './math/index.js', require: './math/index.cjs' },
                     './nested': {
                         types: './nested/index.d.ts',
@@ -161,7 +184,7 @@ describe('a dual package build', () => {
                     './text': { types: './text/index.d.ts', import: './text/index.js', require: './text/index.cjs' },
                 },
             });
-            assert.deepEqual(Object.keys(json.exports), ['.', './math', './nested', './text']);
+            assert.deepEqual(Object.keys(json.exports), ['.', './imports', './math', './nested', './text']);
             assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import', 'require']);
         });
 
@@ -228,6 +251,53 @@ describe('a dual package build', () => {
                 'math/product/twice.cjs',
                 'math/sum.cjs',
             ]);
+        });
+
+        it('loads a side-effect import and an import with the ".js" extension', async () => {
+            assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual/imports', 'module.add(1, 2)'), {
+                file: 'imports/index.js',
+                value: 3,
+            });
+            assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/imports', 'module.add(1, 2)'), {
+                file: 'imports/index.cjs',
+                value: 3,
+            });
+        });
+
+        it('requires the ES module of an import that has the ".js" extension', async () => {
+            // The CommonJS build keeps "./sum.js", and Node.js loads that ES module with require(esm).
+            assert.deepEqual(await requiredFiles(fixture.consumer, '@fixture/dual/imports'), [
+                'imports/index.cjs',
+                'imports/sum.cjs',
+                'imports/sum.js',
+            ]);
+        });
+
+        it('imports a module with a dynamic import', async t => {
+            const esm = await settle(
+                importModule(fixture.consumer, '@fixture/dual/imports', 'await module.lazySum(1, 2)'),
+            );
+
+            // Delete this branch when the ESM build adds the extension to the dynamic imports.
+            if (
+                /ERR_MODULE_NOT_FOUND/u.test(esm.error?.stderr)
+                && /Cannot find module '[^']*\/dist\/imports\/sum' /u.test(esm.error?.stderr)
+            ) {
+                t.todo(dynamicImportTodo);
+                return;
+            }
+            assert.deepEqual(esm, { value: { file: 'imports/index.js', value: 3 } });
+        });
+
+        it('requires a module with a dynamic import', async () => {
+            assert.equal(
+                await evaluate(
+                    fixture.consumer,
+                    'commonjs',
+                    "require('@fixture/dual/imports').lazySum(1, 2).then(value => console.log(JSON.stringify(value)));",
+                ),
+                3,
+            );
         });
 
         it('imports a default export through a named re-export', async () => {
@@ -307,12 +377,14 @@ describe('a dual package build', () => {
     describe('types', () => {
         const source = [
             "import { answer, greeting, sum, text } from '@fixture/dual';",
+            "import { add as importsAdd, lazySum } from '@fixture/dual/imports';",
             "import { Operation, sum as mathSum, twice } from '@fixture/dual/math';",
             "import { sum as nestedSum } from '@fixture/dual/nested';",
             "import { greet, label, lower, shout } from '@fixture/dual/text';",
             '',
             'export const add: Operation = mathSum;',
-            'export const total: number = answer + sum(1, 2) + add(3, 4) + twice(5) + nestedSum(6, 7);',
+            'export const total: number = answer + sum(1, 2) + add(3, 4) + twice(5) + nestedSum(6, 7) + importsAdd(8, 9);',
+            'export const lazy: Promise<number> = lazySum(1, 2);',
             'export const words: string[] = [',
             '    greeting,',
             '    greet("TypeScript"),',

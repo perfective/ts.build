@@ -100,6 +100,14 @@ export function importSpecifiers(code) {
 }
 
 /**
+ * Returns the sorted specifiers of the static imports and exports in the code:
+ * `from '...'` and side-effect imports (`import '...'`), without the dynamic imports.
+ */
+function staticImportSpecifiers(code) {
+    return [...code.matchAll(/(?:\bfrom|\bimport)\s*(["'])(.+?)\1/gu)].map(match => match[2]).sort();
+}
+
+/**
  * Returns the sorted specifiers of the `require()` calls with a string literal in the code.
  * Matches either quote style, so the check does not depend on the printer of the build.
  */
@@ -195,18 +203,22 @@ function packagePath(consumer, specifier, file) {
 
 /**
  * Returns the relative specifiers of the modules that do not have the extension of their module system:
- * `.js` for the imports in a `.js` file, and `.cjs` for the `require()` calls in a `.cjs` file.
+ * `.js` for the static imports in a `.js` file, and `.cjs` for the `require()` calls in a `.cjs` file.
+ * A specifier that already ends in `.js`, `.cjs`, or `.mjs` counts as extended:
+ * the build keeps it unchanged, so a `.cjs` file can require a `.js` file (refer to `requiredFiles`).
+ * The dynamic imports of a `.js` file are not checked:
+ * the ESM build keeps them without an extension (refer to ROADMAP.adoc).
  */
 export function specifiersWithoutExtension(dist) {
     return files(dist).flatMap(file => {
         const code = fs.readFileSync(path.join(dist, file), 'utf-8');
-        const [specifiers, extension] = file.endsWith('.cjs')
-            ? [requireSpecifiers(code), '.cjs']
+        const specifiers = file.endsWith('.cjs')
+            ? requireSpecifiers(code)
             : file.endsWith('.js')
-              ? [importSpecifiers(code), '.js']
-              : [[], ''];
+              ? staticImportSpecifiers(code)
+              : [];
         return specifiers
-            .filter(specifier => /^\.{1,2}\//u.test(specifier) && !specifier.endsWith(extension))
+            .filter(specifier => /^\.{1,2}\//u.test(specifier) && !/\.[cm]?js$/u.test(specifier))
             .map(specifier => `${file}: ${specifier}`);
     });
 }

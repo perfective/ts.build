@@ -87,11 +87,18 @@ describe('an ESM-only package build', () => {
         });
 
         it('keeps the sub-package package.json that the gulpfile writes after the build', () => {
-            assert.deepEqual(readJson(path.join(fixture.dist, 'alpha/package.json')).exports, {
-                '.': {
-                    types: '../config/alpha/index.d.ts',
-                    import: '../config/alpha/index.js',
+            assert.deepEqual(readJson(path.join(fixture.dist, 'alpha/package.json')), {
+                name: '@fixture/esm/alpha',
+                type: 'module',
+                module: '../config/alpha/index.js',
+                types: '../config/alpha/index.d.ts',
+                exports: {
+                    '.': {
+                        types: '../config/alpha/index.d.ts',
+                        import: '../config/alpha/index.js',
+                    },
                 },
+                sideEffects: false,
             });
         });
     });
@@ -155,6 +162,29 @@ describe('an ESM-only package build', () => {
                 return;
             }
             assert.equal(diagnostics, '');
+        });
+
+        // The require of the package fails at runtime (refer to "does not resolve a require"),
+        // so the correct result is a type error.
+        it('rejects the require of the package in a CommonJS consumer with the "nodenext" module resolution', async t => {
+            const diagnostics = await typeCheck(
+                fixture.consumer,
+                source,
+                { module: 'nodenext', moduleResolution: 'nodenext' },
+                'cts',
+            );
+
+            // Delete this branch when the type check of a CommonJS consumer agrees with the runtime.
+            // Today, the declarations fail only on their imports without an extension,
+            // and after a fix of the declarations, the check passes, because "types" is the first condition.
+            if (diagnostics === '' || hasOnlyMissingExtensionErrors(diagnostics)) {
+                t.todo(
+                    'A CommonJS consumer type-checks the require of an ESM-only package, which fails at runtime (refer to ROADMAP.adoc)',
+                );
+                return;
+            }
+            // No build gives the correct type error yet: replace this line with an assertion of that error.
+            assert.fail(`The type check of the require has unexpected diagnostics:\n${diagnostics}`);
         });
     });
 });
