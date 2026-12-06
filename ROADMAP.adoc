@@ -79,8 +79,10 @@ Required before any major changes.
 
 * Lint the package's own JavaScript code and type-check it with TypeScript
 without introducing circular dependencies (`@perfective/eslint-config` depends on `@perfective/build`).
-* Add integration tests to verify that consumers (`ts.common`, `eslint-config`) still build
-(Perfective packages target 100% coverage; this repo has no tests yet).
+* Add integration tests to verify that consumers (`ts.common`, `eslint-config`) still build.
+The unit tests (`npm run test:build`) cover `src/**` at 100%, but they do not build a consumer package.
+* Run `npm run test:build` in CI and Publish (the `run-tests` input of `reusable-ci.yaml` and `reusable-publish.yaml`),
+and add `test:build` to the `verify-scripts` of the Claude workflows.
 * If the Workflow Change check ever flags a change that nobody expected,
 move Dependency Review to a trigger that runs from `main` (`workflow_run`).
 The Claude and Publish PR workflows already take requests only from `issues` and `issue_comment` events,

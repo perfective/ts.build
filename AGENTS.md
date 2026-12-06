@@ -1381,8 +1381,8 @@ Other rules:
 
 - Request dependency fixes as follow-up commits.
 - Do not put workflow, README, or changelog edits in dependency PRs.
-- This repository has no test suite.
-  Do not request a test suite on a dependency PR or a fix PR.
+- When a change alters the behavior of `src/**`, request a matching change in its `*.spec.js` file.
+  Do not request new tests on a dependency PR.
 
 ## Verifying changes
 
@@ -1390,6 +1390,13 @@ Other rules:
     This command writes Prettier fixes.
 2.  Before you finish, run `npm run lint:build` to check the formatting.
 3.  Run `npm run dist` to build the package.
+4.  Run `npm run test:build` to run the unit tests with the 100% coverage thresholds.
+    `npm test` runs the tests without coverage.
+
+The unit tests use the built-in `node:test` runner and add no dependencies.
+Each `src/**/*.js` file has a `*.spec.js` file next to it.
+The `source` task of `gulpfile.js` does not copy the `*.spec.js` files into `dist/`.
+Each test file runs in its own process, so a spec can change the working directory to a temporary directory.
 
 To run one task, use `npx gulp clean` or `npx gulp documentation`.
 
