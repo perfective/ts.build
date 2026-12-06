@@ -79,10 +79,11 @@ Required before any major changes.
 
 * Lint the package's own JavaScript code and type-check it with TypeScript
 without introducing circular dependencies (`@perfective/eslint-config` depends on `@perfective/build`).
-* Add integration tests to verify that consumers (`ts.common`, `eslint-config`) still build.
-The unit tests (`npm run test:build`) cover `src/**` at 100%, but they do not build a consumer package.
 * Run `npm run test:build` in CI and Publish (the `run-tests` input of `reusable-ci.yaml` and `reusable-publish.yaml`),
 and add `test:build` to the `verify-scripts` of the Claude workflows.
+* Run `npm run test:integration` in CI and Publish, and add it to the `verify-scripts` of the Claude workflows.
+It needs the `dist/` directory, and the `run-tests` step runs before `npm run dist`:
+add a step after `Build package`, or build `dist/` in the script.
 * If the Workflow Change check ever flags a change that nobody expected,
 move Dependency Review to a trigger that runs from `main` (`workflow_run`).
 The Claude and Publish PR workflows already take requests only from `issues` and `issue_comment` events,
@@ -127,6 +128,21 @@ The goal is to depend only on TypeScript, Prettier, and Jest.
 (e.g., `rewriteRelativeImportExtensions` or `.js` extensions in imports with `module: nodenext`).
 Requires changing imports in `ts.common`.
 * Replace the Gulp tasks.
+The integration tests (`npm run test:integration`) check the behavior of the fixture builds,
+and they must pass after the replacement with only the fixture gulpfiles changed.
+* Before the first change of the replacement, add temporary golden baselines in a separate PR:
+commit the full output of each fixture build from the current Gulp pipeline, on the reviewed lockfile,
+and compare each later build with it.
+Formatting differs between Babel and `tsc` output, so normalize both sides before the comparison
+(format the JavaScript with Prettier and compare the `package.json` files as parsed JSON).
+Each remaining difference becomes a new integration assertion or a recorded decision.
+Pause the Renovate updates of `typescript` and `@babel/*` until the replacement lands,
+so a dependency update does not change the baselines.
+* Remove the `.js` and `.cjs` baselines when Gulp is removed.
+Keep the `package.json` and `.d.ts` baselines only if they stay stable under Renovate updates.
+* Decide how to support directory imports (`'./dir'`):
+`rewriteRelativeImportExtensions` rewrites only relative imports that have a `.ts` extension,
+so it does not resolve a directory to `./dir/index.js`.
 * Migrate this package from hand-written ESM JavaScript to TypeScript without a painful self-rebuild cycle.
 
 === Package output
@@ -167,3 +183,12 @@ so `Array.prototype.includes`, `Object.entries`, and string padding stay visible
 * `babelPluginImportExtension` resolves directories relative to the compiled file path,
 which `gulp-typescript` places in `outDir` when it is set (as in the documented `tsconfig.build.json`),
 so on a clean build `'./dir'` becomes `'./dir.js'`.
+The `dual` integration fixture has a `todo` test for it.
+* The declarations keep relative imports without an extension (`'./sum'`),
+so a consumer with `"moduleResolution": "nodenext"` and `"skipLibCheck": false` fails the type check (TS2835).
+The integration fixtures have `todo` tests for it.
+* The TypeScript tasks do not fail on an error in the TypeScript config,
+for example an `extends` that does not resolve (TS6053).
+`gulp-typescript` writes the error to the log and builds with the default compiler options,
+and the Gulp CLI exits with code 0.
+A type error in the source fails the build.

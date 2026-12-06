@@ -1,0 +1,14 @@
+{
+    "name": "@fixture/dual",
+    "version": "1.0.0",
+    "description": "A dual ESM and CommonJS package, built like @perfective/common",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "scripts": {
+        "build": "gulp"
+    },
+    "devDependencies": {
+        "@perfective/build": "*"
+    }
+}

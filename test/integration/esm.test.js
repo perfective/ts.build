@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+import { buildFixture, files, importModule, readJson, requireModule, typeCheck } from './fixture.js';
+
+// An ESM-only package, built like @perfective/eslint-config.
+describe('an ESM-only package build', () => {
+    let fixture;
+
+    before(async () => {
+        fixture = await buildFixture('esm');
+    });
+
+    after(() => {
+        fixture?.cleanup();
+    });
+
+    describe('output', () => {
+        it('emits ES modules and declarations, without CommonJS', () => {
+            assert.deepEqual(files(fixture.dist), [
+                'alpha/package.json',
+                'config/alpha/index.d.ts',
+                'config/alpha/index.js',
+                'index.d.ts',
+                'index.js',
+                'package.json',
+            ]);
+        });
+
+        it('adds the extension to each relative import, and removes the type-only exports', () => {
+            assert.equal(
+                fs.readFileSync(path.join(fixture.dist, 'index.js'), 'utf-8'),
+                'export { alpha } from "./config/alpha/index.js";\nexport const name = \'@fixture/esm\';',
+            );
+        });
+
+        it('keeps the documentation comments in the declarations', () => {
+            assert.match(
+                fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.d.ts'), 'utf-8'),
+                /\/\*\*\n \* A configuration of the "alpha" plugin\.\n \*\/\nexport interface AlphaConfig/u,
+            );
+        });
+    });
+
+    describe('package.json', () => {
+        it('exports the root and the manual exports, without "main" and "require"', () => {
+            assert.deepEqual(readJson(path.join(fixture.dist, 'package.json')), {
+                name: '@fixture/esm',
+                version: '1.0.0',
+                description: 'An ESM-only package, built like @perfective/eslint-config',
+                license: 'MIT',
+                type: 'module',
+                sideEffects: false,
+                scripts: {},
+                module: './index.js',
+                types: './index.d.ts',
+                files: ['**/package.json', '**/*.js', '**/*.d.ts'],
+                exports: {
+                    '.': { types: './index.d.ts', import: './index.js' },
+                    './alpha': { import: './config/alpha/index.js', types: './config/alpha/index.d.ts' },
+                },
+            });
+        });
+
+        it('keeps the sub-package package.json that the gulpfile writes after the build', () => {
+            assert.deepEqual(readJson(path.join(fixture.dist, 'alpha/package.json')).exports, {
+                '.': {
+                    types: '../config/alpha/index.d.ts',
+                    import: '../config/alpha/index.js',
+                },
+            });
+        });
+    });
+
+    describe('runtime', () => {
+        it('imports the root and the manual exports', async () => {
+            assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm', '[module.name, module.alpha()]'), {
+                file: 'index.js',
+                value: ['@fixture/esm', { level: 'error' }],
+            });
+            assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm/alpha', 'module.alpha("warn")'), {
+                file: 'index.js',
+                value: { level: 'warn' },
+            });
+        });
+
+        it('does not resolve a require', async () => {
+            await assert.rejects(requireModule(fixture.consumer, '@fixture/esm'), /ERR_PACKAGE_PATH_NOT_EXPORTED/u);
+            await assert.rejects(
+                requireModule(fixture.consumer, '@fixture/esm/alpha'),
+                /ERR_PACKAGE_PATH_NOT_EXPORTED/u,
+            );
+        });
+    });
+
+    describe('types', () => {
+        const source = [
+            "import { alpha, name, type AlphaConfig } from '@fixture/esm';",
+            "import { alpha as alphaPlugin } from '@fixture/esm/alpha';",
+            '',
+            "export const config: AlphaConfig = alpha('warn');",
+            "export const values: [string, AlphaConfig] = [name, alphaPlugin('error')];",
+            '',
+        ].join('\n');
+
+        it('type-checks a consumer with the "bundler" module resolution', async () => {
+            assert.equal(
+                await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }),
+                '',
+            );
+        });
+
+        it(
+            'type-checks a consumer with the "nodenext" module resolution',
+            {
+                todo: 'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)',
+            },
+            async () => {
+                assert.equal(
+                    await typeCheck(fixture.consumer, source, { module: 'nodenext', moduleResolution: 'nodenext' }),
+                    '',
+                );
+            },
+        );
+    });
+});

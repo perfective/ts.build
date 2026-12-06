@@ -1,0 +1,14 @@
+{
+    "name": "@fixture/esm",
+    "version": "1.0.0",
+    "description": "An ESM-only package, built like @perfective/eslint-config",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "scripts": {
+        "build": "gulp"
+    },
+    "devDependencies": {
+        "@perfective/build": "*"
+    }
+}
