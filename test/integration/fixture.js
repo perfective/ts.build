@@ -108,6 +108,8 @@ function copyFixture(name, directory) {
     link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
     // A dependency of the fixtures: the build must keep its package imports unchanged.
     link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
+    // A CommonJS dependency of the fixtures: the build must keep its default import unchanged.
+    link(project, '@fixture/cjs', path.join(fixtures, 'cjs'));
     return project;
 }
 

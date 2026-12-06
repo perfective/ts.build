@@ -234,6 +234,7 @@ describe('a dual package build', () => {
                 version: '1.0.0',
                 description: 'A dual ESM and CommonJS package, built like @perfective/common',
                 license: 'MIT',
+                repository: { type: 'git', url: 'git+https://github.com/perfective/ts.build.git' },
                 type: 'module',
                 sideEffects: false,
                 engines: { node: '>=22' },

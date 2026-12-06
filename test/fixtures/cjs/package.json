@@ -1,0 +1,8 @@
+{
+    "name": "@fixture/cjs",
+    "version": "1.0.0",
+    "description": "A CommonJS dependency of the fixtures, to check that a default import gets its module.exports",
+    "license": "MIT",
+    "main": "./index.cjs",
+    "types": "./index.d.ts"
+}

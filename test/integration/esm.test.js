@@ -53,7 +53,12 @@ describe('an ESM-only package build', () => {
         it('keeps the package imports and the relative imports that have an extension', () => {
             const alpha = fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.js'), 'utf-8');
 
-            assert.deepEqual(importSpecifiers(alpha), ['../../level.js', '@fixture/vendor']);
+            assert.deepEqual(importSpecifiers(alpha), [
+                '../../level.js',
+                '@fixture/cjs',
+                '@fixture/vendor',
+                'node:path',
+            ]);
         });
 
         it('adds the ".js" extension to each relative import of each module', () => {
@@ -95,11 +100,14 @@ describe('an ESM-only package build', () => {
                 version: '1.0.0',
                 description: 'An ESM-only package, built like @perfective/eslint-config',
                 license: 'MIT',
+                repository: { type: 'git', url: 'git+https://github.com/perfective/ts.build.git' },
                 type: 'module',
                 sideEffects: false,
                 engines: { node: '>=22' },
                 scripts: {},
-                dependencies: { '@fixture/vendor': '1.0.0' },
+                dependencies: { '@fixture/cjs': '1.0.0', '@fixture/vendor': '1.0.0' },
+                peerDependencies: { eslint: '^9.0.0' },
+                peerDependenciesMeta: { eslint: { optional: true } },
                 module: './index.js',
                 types: './index.d.ts',
                 files: ['**/package.json', '**/*.js', '**/*.d.ts'],
@@ -147,6 +155,14 @@ describe('an ESM-only package build', () => {
                 file: 'config/alpha/index.js',
                 value: { level: 'warn' },
             });
+        });
+
+        it('loads a Node.js built-in module and the default import of a CommonJS package', async () => {
+            // The default import of a CommonJS package is its module.exports, not module.exports.default.
+            assert.deepEqual(
+                await importModule(fixture.consumer, '@fixture/esm/alpha', '[module.separator, module.mark]'),
+                { file: 'config/alpha/index.js', value: ['/', '!'] },
+            );
         });
 
         it('does not export the internal modules', async () => {
