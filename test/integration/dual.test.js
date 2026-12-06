@@ -10,16 +10,22 @@ import {
     importModule,
     importSpecifiers,
     readJson,
+    requiredFiles,
     requireModule,
     requireSpecifiers,
     settle,
+    specifiersWithoutExtension,
     typeCheck,
 } from './fixture.js';
 
-const directoryImportTodo =
-    'A directory import becomes "./dir.js" instead of "./dir/index.js" on a clean build (refer to ROADMAP.adoc)';
+const esmDirectoryImportTodo =
+    'The ESM build turns a directory import ("../math") into "../math.js" on a clean build (refer to ROADMAP.adoc)';
+const cjsDirectoryImportTodo =
+    'The CommonJS build turns a directory import ("../math") into "../math.cjs" (refer to ROADMAP.adoc)';
 const declarationExtensionTodo =
     'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)';
+// The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
+const missingExportStar = /error TS2305: Module '"@fixture\/dual\/text"' has no exported member 'lower'\./u;
 
 // A dual ESM and CommonJS package, built like @perfective/common.
 describe('a dual package build', () => {
@@ -45,6 +51,9 @@ describe('a dual package build', () => {
                 'math/index.cjs',
                 'math/index.d.ts',
                 'math/index.js',
+                'math/operation.cjs',
+                'math/operation.d.ts',
+                'math/operation.js',
                 'math/package.json',
                 'math/product/twice.cjs',
                 'math/product/twice.d.ts',
@@ -57,6 +66,9 @@ describe('a dual package build', () => {
                 'nested/index.js',
                 'nested/package.json',
                 'package.json',
+                'text/case.cjs',
+                'text/case.d.ts',
+                'text/case.js',
                 'text/format/label.cjs',
                 'text/format/label.d.ts',
                 'text/format/label.js',
@@ -76,9 +88,19 @@ describe('a dual package build', () => {
                     ['./math/sum.js', './text/greet.js', './text/index.js'],
                     ['./math/sum.cjs', './text/greet.cjs', './text/index.cjs'],
                 ],
+                // The build removes the re-export of the module with only types.
+                'math/index': [
+                    ['./product/twice.js', './sum.js'],
+                    ['./product/twice.cjs', './sum.cjs'],
+                ],
+                'math/operation': [[], []],
                 'math/product/twice': [['../sum.js'], ['../sum.cjs']],
                 'text/format/label': [['../../math/sum.js'], ['../../math/sum.cjs']],
                 'text/greet': [['@fixture/vendor'], ['@fixture/vendor']],
+                'text/index': [
+                    ['./case.js', './format/label.js', './greet.js'],
+                    ['./case.cjs', './format/label.cjs', './greet.cjs'],
+                ],
             };
 
             for (const [module, [esm, cjs]] of Object.entries(expected)) {
@@ -88,6 +110,10 @@ describe('a dual package build', () => {
                 assert.deepEqual(importSpecifiers(js), esm, `${module}.js`);
                 assert.deepEqual(requireSpecifiers(cjsCode), cjs, `${module}.cjs`);
             }
+        });
+
+        it('adds the extension of the module system to each relative import of each module', () => {
+            assert.deepEqual(specifiersWithoutExtension(fixture.dist), []);
         });
 
         it('keeps the documentation comments in the declarations', () => {
@@ -179,24 +205,59 @@ describe('a dual package build', () => {
 
         it('imports and requires a sub-package', async () => {
             assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual/math', 'module.sum(2, 3)'), {
-                file: 'index.js',
+                file: 'math/index.js',
                 value: 5,
             });
             assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/math', 'module.sum(2, 3)'), {
-                file: 'index.cjs',
+                file: 'math/index.cjs',
                 value: 5,
             });
         });
 
+        it('requires only the CommonJS files', async () => {
+            assert.deepEqual(await requiredFiles(fixture.consumer, '@fixture/dual'), [
+                'index.cjs',
+                'math/sum.cjs',
+                'text/case.cjs',
+                'text/format/label.cjs',
+                'text/greet.cjs',
+                'text/index.cjs',
+            ]);
+            assert.deepEqual(await requiredFiles(fixture.consumer, '@fixture/dual/math'), [
+                'math/index.cjs',
+                'math/product/twice.cjs',
+                'math/sum.cjs',
+            ]);
+        });
+
         it('imports a default export through a named re-export', async () => {
             assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual/text', 'module.greet("ESM")'), {
-                file: 'index.js',
+                file: 'text/index.js',
                 value: 'Hello, ESM!',
             });
             assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/text', 'module.greet("CJS")'), {
-                file: 'index.cjs',
+                file: 'text/index.cjs',
                 value: 'Hello, CJS!',
             });
+        });
+
+        it('re-exports all the exports of a module, and no type-only exports', async () => {
+            for (const load of [importModule, requireModule]) {
+                assert.deepEqual(
+                    (
+                        await load(
+                            fixture.consumer,
+                            '@fixture/dual/text',
+                            '[Object.keys(module).sort(), module.lower("A")]',
+                        )
+                    ).value,
+                    [['greet', 'label', 'lower', 'shout'], 'a'],
+                );
+                assert.deepEqual(
+                    (await load(fixture.consumer, '@fixture/dual/math', 'Object.keys(module).sort()')).value,
+                    ['sum', 'twice'],
+                );
+            }
         });
 
         it('loads the modules that import through parent paths', async () => {
@@ -220,31 +281,46 @@ describe('a dual package build', () => {
             );
         });
 
-        it('imports and requires a sub-package with a directory import', async t => {
+        it('imports a sub-package with a directory import', async t => {
             const esm = await settle(importModule(fixture.consumer, '@fixture/dual/nested', 'module.sum(1, 1)'));
-            const cjs = await settle(requireModule(fixture.consumer, '@fixture/dual/nested', 'module.sum(1, 1)'));
 
-            // Delete this branch when the build resolves the directory imports.
-            if (
-                /Cannot find module '[^']*\/dist\/math\.js'/u.test(esm.error?.stderr)
-                && /Cannot find module '\.\.\/math\.cjs'/u.test(cjs.error?.stderr)
-            ) {
-                t.todo(directoryImportTodo);
+            // Delete this branch when the ESM build resolves the directory imports.
+            if (/Cannot find module '[^']*\/dist\/math\.js'/u.test(esm.error?.stderr)) {
+                t.todo(esmDirectoryImportTodo);
                 return;
             }
-            assert.deepEqual(esm, { value: { file: 'index.js', value: 2 } });
-            assert.deepEqual(cjs, { value: { file: 'index.cjs', value: 2 } });
+            assert.deepEqual(esm, { value: { file: 'nested/index.js', value: 2 } });
+        });
+
+        it('requires a sub-package with a directory import', async t => {
+            const cjs = await settle(requireModule(fixture.consumer, '@fixture/dual/nested', 'module.sum(1, 1)'));
+
+            // Delete this branch when the CommonJS build resolves the directory imports.
+            if (/Cannot find module '\.\.\/math\.cjs'/u.test(cjs.error?.stderr)) {
+                t.todo(cjsDirectoryImportTodo);
+                return;
+            }
+            assert.deepEqual(cjs, { value: { file: 'nested/index.cjs', value: 2 } });
         });
     });
 
     describe('types', () => {
         const source = [
             "import { answer, greeting, sum, text } from '@fixture/dual';",
-            "import { sum as mathSum } from '@fixture/dual/math';",
-            "import { greet, shout } from '@fixture/dual/text';",
+            "import { Operation, sum as mathSum, twice } from '@fixture/dual/math';",
+            "import { sum as nestedSum } from '@fixture/dual/nested';",
+            "import { greet, label, lower, shout } from '@fixture/dual/text';",
             '',
-            'export const total: number = answer + sum(1, 2) + mathSum(3, 4);',
-            'export const words: string[] = [greeting, greet("TypeScript"), shout("a"), text.shout("b")];',
+            'export const add: Operation = mathSum;',
+            'export const total: number = answer + sum(1, 2) + add(3, 4) + twice(5) + nestedSum(6, 7);',
+            'export const words: string[] = [',
+            '    greeting,',
+            '    greet("TypeScript"),',
+            '    label("count", 1),',
+            '    lower("A"),',
+            '    shout("a"),',
+            '    text.shout("b"),',
+            '];',
             '',
         ].join('\n');
 
@@ -255,14 +331,30 @@ describe('a dual package build', () => {
             );
         });
 
-        it('type-checks a consumer with the "nodenext" module resolution', async t => {
+        it('type-checks an ES module consumer with the "nodenext" module resolution', async t => {
             const diagnostics = await typeCheck(fixture.consumer, source, {
                 module: 'nodenext',
                 moduleResolution: 'nodenext',
             });
 
             // Delete this branch when the declarations have the extensions.
-            if (hasOnlyMissingExtensionErrors(diagnostics)) {
+            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])) {
+                t.todo(declarationExtensionTodo);
+                return;
+            }
+            assert.equal(diagnostics, '');
+        });
+
+        it('type-checks a CommonJS consumer with the "nodenext" module resolution', async t => {
+            const diagnostics = await typeCheck(
+                fixture.consumer,
+                source,
+                { module: 'nodenext', moduleResolution: 'nodenext' },
+                'cts',
+            );
+
+            // Delete this branch when the declarations have the extensions.
+            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])) {
                 t.todo(declarationExtensionTodo);
                 return;
             }

@@ -128,8 +128,9 @@ The goal is to depend only on TypeScript, Prettier, and Jest.
 (e.g., `rewriteRelativeImportExtensions` or `.js` extensions in imports with `module: nodenext`).
 Requires changing imports in `ts.common`.
 * Replace the Gulp tasks.
-The integration tests (`npm run test:integration`) check the behavior of the fixture builds,
-and they must pass after the replacement with only the fixture gulpfiles changed.
+The integration tests (`npm run test:integration`) check the behavior of the fixture builds.
+After the replacement, the assertions in `test/integration/*.test.js` must pass without changes.
+Only the build files of the fixtures and the build step in `test/integration/fixture.js` change.
 * Before the first change of the replacement, add temporary golden baselines in a separate PR:
 commit the full output of each fixture build from the current Gulp pipeline, on the reviewed lockfile,
 and compare each later build with it.
@@ -180,6 +181,7 @@ so `Array.prototype.includes`, `Object.entries`, and string padding stay visible
 
 * `babelPluginRequireExtension` does not resolve directories
 (`const dir = require('./dir')` becomes `const dir = require('./dir.cjs')`).
+The `dual` integration fixture has a `todo` test for it.
 * `babelPluginImportExtension` resolves directories relative to the compiled file path,
 which `gulp-typescript` places in `outDir` when it is set (as in the documented `tsconfig.build.json`),
 so on a clean build `'./dir'` becomes `'./dir.js'`.
@@ -192,3 +194,10 @@ for example an `extends` that does not resolve (TS6053).
 `gulp-typescript` writes the error to the log and builds with the default compiler options,
 and the Gulp CLI exits with code 0.
 A type error in the source fails the build.
+* `babelPluginImportExtension` does not change dynamic imports:
+`import('./x')` keeps the specifier without an extension in the ESM output and fails at runtime.
+The CommonJS output gets `require('./x.cjs')`.
+No integration fixture has a dynamic import.
+* The `exports` of an ESM-only package list the `types` condition first, outside the `import` condition.
+Thus, a CommonJS TypeScript consumer with `"moduleResolution": "nodenext"` type-checks an import of the package,
+but the `require()` fails at runtime with `ERR_PACKAGE_PATH_NOT_EXPORTED`.

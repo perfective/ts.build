@@ -1,3 +1,4 @@
+export * from './case';
 export { label } from './format/label';
 export { default as greet } from './greet';
 

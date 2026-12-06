@@ -11,6 +11,7 @@ import {
     importSpecifiers,
     readJson,
     requireModule,
+    specifiersWithoutExtension,
     typeCheck,
 } from './fixture.js';
 
@@ -51,6 +52,10 @@ describe('an ESM-only package build', () => {
             const alpha = fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.js'), 'utf-8');
 
             assert.deepEqual(importSpecifiers(alpha), ['../../level.js', '@fixture/vendor']);
+        });
+
+        it('adds the ".js" extension to each relative import of each module', () => {
+            assert.deepEqual(specifiersWithoutExtension(fixture.dist), []);
         });
 
         it('keeps the documentation comments in the declarations', () => {
@@ -105,7 +110,7 @@ describe('an ESM-only package build', () => {
                 },
             );
             assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm/alpha', 'module.alpha("warn")'), {
-                file: 'index.js',
+                file: 'config/alpha/index.js',
                 value: { level: 'warn' },
             });
         });
@@ -136,7 +141,7 @@ describe('an ESM-only package build', () => {
             );
         });
 
-        it('type-checks a consumer with the "nodenext" module resolution', async t => {
+        it('type-checks an ES module consumer with the "nodenext" module resolution', async t => {
             const diagnostics = await typeCheck(fixture.consumer, source, {
                 module: 'nodenext',
                 moduleResolution: 'nodenext',

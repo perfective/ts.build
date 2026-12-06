@@ -1408,9 +1408,13 @@ Each test file runs in its own process, so a test can change the working directo
       and installs this repository's `dist/` as `@perfective/build`, so the build uses the published exports.
       A TypeScript error in the build log fails the build:
       the Gulp tasks do not fail on an error in the TypeScript config (refer to [ROADMAP.adoc](ROADMAP.adoc)).
-    - The tests check behavior, not bytes: the output files, the `package.json` files,
-      `import` and `require` of each entry point in a consumer project, and a `tsc` check of a consumer.
-      Thus, they must pass without changes after the Gulp and Babel removal (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+    - The tests check behavior, not bytes: the output files, the import specifiers of each module,
+      the `package.json` files, `import` and `require` of each entry point in a consumer project,
+      the files that a `require` loads, and a `tsc` check of an ES module and a CommonJS consumer.
+      A consumer process fails the test when it writes to stderr, for example a warning of Node.js.
+    - The assertions in `test/integration/*.test.js` must pass without changes after the Gulp and Babel removal
+      (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+      The build files of the fixtures and the build step in `test/integration/fixture.js` change with it.
     - A test of a known limitation asserts the correct behavior.
       It marks itself `todo` (with `t.todo()`) only when it fails with the known error,
       for example only TS2834 and TS2835 diagnostics.

@@ -25,13 +25,42 @@ export async function buildFixture(name) {
     }
 
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `perfective-build-${name}-`)));
-    const project = path.join(directory, name);
-    fs.cpSync(path.join(fixtures, name), project, { recursive: true });
-    link(project, '@perfective/build', path.join(root, 'dist'));
-    link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
-    // A dependency of the fixtures: the build must keep its package imports unchanged.
-    link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
+    try {
+        const source = path.join(fixtures, name);
+        const project = path.join(directory, name);
+        // Skip the output and the dependencies of a fixture that was built in place.
+        fs.cpSync(source, project, {
+            recursive: true,
+            filter: file => !['dist', 'node_modules'].includes(path.relative(source, file)),
+        });
+        link(project, '@perfective/build', path.join(root, 'dist'));
+        link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
+        // A dependency of the fixtures: the build must keep its package imports unchanged.
+        link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
+        await build(name, project);
 
+        const { name: packageName } = readJson(path.join(project, 'package.json'));
+        const consumer = path.join(directory, 'consumer');
+        fs.mkdirSync(consumer);
+        fs.writeFileSync(
+            path.join(consumer, 'package.json'),
+            JSON.stringify({ name: 'consumer', private: true, type: 'module' }),
+        );
+        link(consumer, packageName, path.join(project, 'dist'));
+
+        return {
+            packageName,
+            dist: path.join(project, 'dist'),
+            consumer,
+            cleanup: () => fs.rmSync(directory, { recursive: true, force: true }),
+        };
+    } catch (error) {
+        fs.rmSync(directory, { recursive: true, force: true });
+        throw error;
+    }
+}
+
+async function build(name, project) {
     try {
         const { stdout, stderr } = await run(process.execPath, [gulpBin, '--no-color'], { cwd: project });
         // gulp-typescript reports an error in the TypeScript config (e.g., an unresolved "extends"),
@@ -40,22 +69,8 @@ export async function buildFixture(name) {
             throw Object.assign(new Error('TypeScript reported errors'), { stdout, stderr });
         }
     } catch (error) {
-        fs.rmSync(directory, { recursive: true, force: true });
         throw new Error(`The "${name}" fixture build failed:\n${error.stdout}\n${error.stderr}`, { cause: error });
     }
-
-    const { name: packageName } = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf-8'));
-    const consumer = path.join(directory, 'consumer');
-    fs.mkdirSync(consumer);
-    fs.writeFileSync(path.join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true }));
-    link(consumer, packageName, path.join(project, 'dist'));
-
-    return {
-        packageName,
-        dist: path.join(project, 'dist'),
-        consumer,
-        cleanup: () => fs.rmSync(directory, { recursive: true, force: true }),
-    };
 }
 
 function link(project, packageName, target) {
@@ -98,44 +113,102 @@ export function readJson(filepath) {
 
 /**
  * Runs the code in a new Node.js process in the consumer project, and returns the JSON value that it prints.
+ * Rejects when the process fails or writes to stderr (for example, a warning of Node.js).
  *
  * @param {'module' | 'commonjs'} type - The module system of the code.
  */
 export async function evaluate(consumer, type, code) {
-    const { stdout } = await run(process.execPath, ['--input-type', type, '--eval', code], { cwd: consumer });
+    const { stdout, stderr } = await run(process.execPath, ['--input-type', type, '--eval', code], { cwd: consumer });
+    if (stderr !== '') {
+        throw Object.assign(new Error(`The consumer wrote to stderr:\n${stderr}`), { stdout, stderr });
+    }
     return JSON.parse(stdout);
 }
 
 /**
  * Imports the module in the consumer project.
- * Returns the resolved file and the JSON value of the exports that the expression selects.
+ * Returns the resolved file, relative to the package directory,
+ * and the JSON value of the exports that the expression selects.
  */
-export function importModule(consumer, specifier, expression = 'module') {
-    return evaluate(
+export async function importModule(consumer, specifier, expression = 'module') {
+    const { file, value } = await evaluate(
         consumer,
         'module',
         [
+            "import { fileURLToPath } from 'node:url';",
             `const module = await import(${JSON.stringify(specifier)});`,
-            `const file = import.meta.resolve(${JSON.stringify(specifier)});`,
-            `console.log(JSON.stringify({ file: file.split('/').pop(), value: ${expression} }));`,
+            `const file = fileURLToPath(import.meta.resolve(${JSON.stringify(specifier)}));`,
+            `console.log(JSON.stringify({ file, value: ${expression} }));`,
         ].join('\n'),
     );
+    return { file: packagePath(consumer, specifier, file), value };
 }
 
 /**
  * Requires the module in the consumer project.
- * Returns the resolved file and the JSON value of the exports that the expression selects.
+ * Returns the resolved file, relative to the package directory,
+ * and the JSON value of the exports that the expression selects.
  */
-export function requireModule(consumer, specifier, expression = 'module') {
-    return evaluate(
+export async function requireModule(consumer, specifier, expression = 'module') {
+    const { file, value } = await evaluate(
         consumer,
         'commonjs',
         [
             `const module = require(${JSON.stringify(specifier)});`,
             `const file = require.resolve(${JSON.stringify(specifier)});`,
-            `console.log(JSON.stringify({ file: require('node:path').basename(file), value: ${expression} }));`,
+            `console.log(JSON.stringify({ file, value: ${expression} }));`,
         ].join('\n'),
     );
+    return { file: packagePath(consumer, specifier, file), value };
+}
+
+/**
+ * Requires the module in the consumer project.
+ * Returns the sorted files of the package that the require loads, relative to the package directory.
+ * Node.js can require an ES module, so a CommonJS module that requires a ".js" file still works.
+ */
+export async function requiredFiles(consumer, specifier) {
+    const loaded = await evaluate(
+        consumer,
+        'commonjs',
+        [`require(${JSON.stringify(specifier)});`, 'console.log(JSON.stringify(Object.keys(require.cache)));'].join(
+            '\n',
+        ),
+    );
+    return loaded
+        .map(file => packagePath(consumer, specifier, file))
+        .filter(file => !file.startsWith('../'))
+        .sort();
+}
+
+/**
+ * Returns the path of the file relative to the directory of the package of the specifier, with "/" separators.
+ */
+function packagePath(consumer, specifier, file) {
+    const name = specifier
+        .split('/')
+        .slice(0, specifier.startsWith('@') ? 2 : 1)
+        .join('/');
+    const directory = fs.realpathSync(path.join(consumer, 'node_modules', ...name.split('/')));
+    return path.relative(directory, file).split(path.sep).join('/');
+}
+
+/**
+ * Returns the relative specifiers of the modules that do not have the extension of their module system:
+ * `.js` for the imports in a `.js` file, and `.cjs` for the `require()` calls in a `.cjs` file.
+ */
+export function specifiersWithoutExtension(dist) {
+    return files(dist).flatMap(file => {
+        const code = fs.readFileSync(path.join(dist, file), 'utf-8');
+        const [specifiers, extension] = file.endsWith('.cjs')
+            ? [requireSpecifiers(code), '.cjs']
+            : file.endsWith('.js')
+              ? [importSpecifiers(code), '.js']
+              : [[], ''];
+        return specifiers
+            .filter(specifier => /^\.{1,2}\//u.test(specifier) && !specifier.endsWith(extension))
+            .map(specifier => `${file}: ${specifier}`);
+    });
 }
 
 /**
@@ -150,21 +223,31 @@ export async function settle(promise) {
 }
 
 /**
- * Returns true when the TypeScript diagnostics are not empty,
- * and each of them is a relative import without an extension (TS2834 or TS2835).
+ * Returns true when the TypeScript diagnostics have a relative import without an extension (TS2834 or TS2835),
+ * and each other diagnostic matches one of the patterns of the errors that follow from it.
+ *
+ * @param {RegExp[]} consequences - The patterns of the errors that the missing extensions cause.
  */
-export function hasOnlyMissingExtensionErrors(diagnostics) {
+export function hasOnlyMissingExtensionErrors(diagnostics, consequences = []) {
     const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
-    return lines.length > 0 && lines.every(line => /error TS283[45]:/u.test(line));
+    const missing = /error TS283[45]:/u;
+    return (
+        lines.some(line => missing.test(line))
+        && lines.every(line => missing.test(line) || consequences.some(pattern => pattern.test(line)))
+    );
 }
 
 /**
  * Type-checks the TypeScript source as a file of the consumer project.
+ * The consumer project is an ES module package, so use the ".cts" extension for a CommonJS module.
  * Returns the TypeScript diagnostics, which are empty when the check passes.
+ *
+ * @param {'ts' | 'cts'} extension - The extension of the source file.
  */
-export async function typeCheck(consumer, source, compilerOptions) {
-    const config = path.join(consumer, `tsconfig.${compilerOptions.moduleResolution}.json`);
-    const file = path.join(consumer, `consumer.${compilerOptions.moduleResolution}.ts`);
+export async function typeCheck(consumer, source, compilerOptions, extension = 'ts') {
+    const name = `${compilerOptions.moduleResolution}.${extension}`;
+    const config = path.join(consumer, `tsconfig.${name}.json`);
+    const file = path.join(consumer, `consumer.${name}`);
     fs.writeFileSync(file, source);
     fs.writeFileSync(
         config,
