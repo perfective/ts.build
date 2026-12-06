@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import { buildFixture, files, importModule, readJson, requireModule, typeCheck } from './fixture.js';
+import { buildFixture, files, importModule, importSpecifiers, readJson, requireModule, typeCheck } from './fixture.js';
 
 // An ESM-only package, built like @perfective/eslint-config.
 describe('an ESM-only package build', () => {
@@ -30,10 +30,10 @@ describe('an ESM-only package build', () => {
         });
 
         it('adds the extension to each relative import, and removes the type-only exports', () => {
-            assert.equal(
-                fs.readFileSync(path.join(fixture.dist, 'index.js'), 'utf-8'),
-                'export { alpha } from "./config/alpha/index.js";\nexport const name = \'@fixture/esm\';',
-            );
+            const esm = fs.readFileSync(path.join(fixture.dist, 'index.js'), 'utf-8');
+
+            assert.deepEqual(importSpecifiers(esm), ['./config/alpha/index.js']);
+            assert.doesNotMatch(esm, /AlphaConfig/u);
         });
 
         it('keeps the documentation comments in the declarations', () => {

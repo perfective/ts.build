@@ -73,6 +73,22 @@ export function files(directory) {
         .sort();
 }
 
+/**
+ * Returns the sorted specifiers of the static imports and exports with a source (`from '...'`) in the code.
+ * Matches either quote style, so the check does not depend on the printer of the build.
+ */
+export function importSpecifiers(code) {
+    return [...code.matchAll(/\bfrom\s*(["'])(.+?)\1/gu)].map(match => match[2]).sort();
+}
+
+/**
+ * Returns the sorted specifiers of the `require()` calls with a string literal in the code.
+ * Matches either quote style, so the check does not depend on the printer of the build.
+ */
+export function requireSpecifiers(code) {
+    return [...code.matchAll(/\brequire\(\s*(["'])(.+?)\1\s*\)/gu)].map(match => match[2]).sort();
+}
+
 export function readJson(filepath) {
     return JSON.parse(fs.readFileSync(filepath, 'utf-8'));
 }

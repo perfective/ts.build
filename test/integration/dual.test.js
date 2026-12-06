@@ -3,7 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import { buildFixture, files, importModule, readJson, requireModule, typeCheck } from './fixture.js';
+import {
+    buildFixture,
+    files,
+    importModule,
+    importSpecifiers,
+    readJson,
+    requireModule,
+    requireSpecifiers,
+    typeCheck,
+} from './fixture.js';
 
 const directoryImportTodo =
     'A directory import becomes "./dir.js" instead of "./dir/index.js" on a clean build (refer to ROADMAP.adoc)';
@@ -57,16 +66,8 @@ describe('a dual package build', () => {
             const esm = fs.readFileSync(path.join(fixture.dist, 'index.js'), 'utf-8');
             const cjs = fs.readFileSync(path.join(fixture.dist, 'index.cjs'), 'utf-8');
 
-            assert.deepEqual(specifiers(esm, /from "([^"]+)"/gu), [
-                './math/sum.js',
-                './text/greet.js',
-                './text/index.js',
-            ]);
-            assert.deepEqual(specifiers(cjs, /require\("([^"]+)"\)/gu), [
-                './math/sum.cjs',
-                './text/greet.cjs',
-                './text/index.cjs',
-            ]);
+            assert.deepEqual(importSpecifiers(esm), ['./math/sum.js', './text/greet.js', './text/index.js']);
+            assert.deepEqual(requireSpecifiers(cjs), ['./math/sum.cjs', './text/greet.cjs', './text/index.cjs']);
         });
 
         it('keeps the documentation comments in the declarations', () => {
@@ -227,7 +228,3 @@ describe('a dual package build', () => {
         );
     });
 });
-
-function specifiers(code, pattern) {
-    return [...code.matchAll(pattern)].map(match => match[1]).sort();
-}
