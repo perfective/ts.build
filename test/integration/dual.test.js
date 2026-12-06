@@ -591,10 +591,13 @@ describe('a dual package build', () => {
                 'cts',
             );
 
+            const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
+
             // Delete this branch when a CommonJS consumer gets CommonJS declarations.
+            // TS1479 stays after a fix of the declaration extensions, which removes the other known diagnostics.
             if (
-                /error TS1479:/u.test(diagnostics)
-                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, /error TS1479:/u])
+                lines.some(line => /error TS1479:/u.test(line))
+                && lines.every(line => /error TS(?:1479|283[45]):/u.test(line) || missingExportStar.test(line))
             ) {
                 t.todo(commonJsDeclarationsTodo);
                 return;
