@@ -127,7 +127,7 @@ describe('packageJson', () => {
 
     describe('packageJson', () => {
         it('returns a "packageJson" task that writes the package.json with the sub-path exports', async () => {
-            createSubPackages('./dist', ['alpha', 'beta']);
+            createSubPackages('./dist', ['beta', 'alpha']);
             await run(subPackageJsonTask('@scope/package'));
 
             const task = packageJsonTask();
@@ -161,6 +161,21 @@ describe('packageJson', () => {
                     },
                 },
             });
+        });
+
+        it('sorts the sub-path exports by name', async () => {
+            createSubPackages('./dist', ['gamma', 'alpha', 'beta', 'Zeta']);
+            await run(subPackageJsonTask('@scope/package'));
+
+            await runPackageJson(packageJsonTask());
+
+            assert.deepEqual(Object.keys(readJson('./dist/package.json').exports), [
+                '.',
+                './Zeta',
+                './alpha',
+                './beta',
+                './gamma',
+            ]);
         });
 
         it('writes the root exports when there are no sub-packages', async () => {
