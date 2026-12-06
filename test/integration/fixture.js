@@ -29,6 +29,8 @@ export async function buildFixture(name) {
     fs.cpSync(path.join(fixtures, name), project, { recursive: true });
     link(project, '@perfective/build', path.join(root, 'dist'));
     link(project, 'gulp', path.join(root, 'node_modules', 'gulp'));
+    // A dependency of the fixtures: the build must keep its package imports unchanged.
+    link(project, '@fixture/vendor', path.join(fixtures, 'vendor'));
 
     try {
         const { stdout, stderr } = await run(process.execPath, [gulpBin, '--no-color'], { cwd: project });
@@ -74,11 +76,12 @@ export function files(directory) {
 }
 
 /**
- * Returns the sorted specifiers of the static imports and exports with a source (`from '...'`) in the code.
+ * Returns the sorted specifiers of the imports and exports in the code:
+ * `from '...'`, side-effect imports (`import '...'`), and dynamic imports (`import('...')`).
  * Matches either quote style, so the check does not depend on the printer of the build.
  */
 export function importSpecifiers(code) {
-    return [...code.matchAll(/\bfrom\s*(["'])(.+?)\1/gu)].map(match => match[2]).sort();
+    return [...code.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*(["'])(.+?)\1/gu)].map(match => match[2]).sort();
 }
 
 /**
@@ -133,6 +136,26 @@ export function requireModule(consumer, specifier, expression = 'module') {
             `console.log(JSON.stringify({ file: require('node:path').basename(file), value: ${expression} }));`,
         ].join('\n'),
     );
+}
+
+/**
+ * Returns the value of the promise as `{ value }`, or its rejection as `{ error }`.
+ */
+export async function settle(promise) {
+    try {
+        return { value: await promise };
+    } catch (error) {
+        return { error };
+    }
+}
+
+/**
+ * Returns true when the TypeScript diagnostics are not empty,
+ * and each of them is a relative import without an extension (TS2834 or TS2835).
+ */
+export function hasOnlyMissingExtensionErrors(diagnostics) {
+    const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
+    return lines.length > 0 && lines.every(line => /error TS283[45]:/u.test(line));
 }
 
 /**

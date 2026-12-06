@@ -1411,9 +1411,11 @@ Each test file runs in its own process, so a test can change the working directo
     - The tests check behavior, not bytes: the output files, the `package.json` files,
       `import` and `require` of each entry point in a consumer project, and a `tsc` check of a consumer.
       Thus, they must pass without changes after the Gulp and Babel removal (refer to [ROADMAP.adoc](ROADMAP.adoc)).
-    - A known limitation is a `todo` test that asserts the correct behavior.
-      It reports a failure without failing the run.
-      When a change fixes the limitation, remove the `todo` option.
+    - A test of a known limitation asserts the correct behavior.
+      It marks itself `todo` (with `t.todo()`) only when it fails with the known error,
+      for example only TS2834 and TS2835 diagnostics.
+      Any other failure fails the run, and the correct result passes as a normal test.
+      When a change fixes the limitation, delete the `todo` branch.
 
 To run one task, use `npx gulp clean` or `npx gulp documentation`.
 

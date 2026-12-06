@@ -3,7 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import { buildFixture, files, importModule, importSpecifiers, readJson, requireModule, typeCheck } from './fixture.js';
+import {
+    buildFixture,
+    files,
+    hasOnlyMissingExtensionErrors,
+    importModule,
+    importSpecifiers,
+    readJson,
+    requireModule,
+    typeCheck,
+} from './fixture.js';
 
 // An ESM-only package, built like @perfective/eslint-config.
 describe('an ESM-only package build', () => {
@@ -25,6 +34,8 @@ describe('an ESM-only package build', () => {
                 'config/alpha/index.js',
                 'index.d.ts',
                 'index.js',
+                'level.d.ts',
+                'level.js',
                 'package.json',
             ]);
         });
@@ -34,6 +45,12 @@ describe('an ESM-only package build', () => {
 
             assert.deepEqual(importSpecifiers(esm), ['./config/alpha/index.js']);
             assert.doesNotMatch(esm, /AlphaConfig/u);
+        });
+
+        it('keeps the package imports and the relative imports that have an extension', () => {
+            const alpha = fs.readFileSync(path.join(fixture.dist, 'config/alpha/index.js'), 'utf-8');
+
+            assert.deepEqual(importSpecifiers(alpha), ['../../level.js', '@fixture/vendor']);
         });
 
         it('keeps the documentation comments in the declarations', () => {
@@ -76,10 +93,17 @@ describe('an ESM-only package build', () => {
 
     describe('runtime', () => {
         it('imports the root and the manual exports', async () => {
-            assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm', '[module.name, module.alpha()]'), {
-                file: 'index.js',
-                value: ['@fixture/esm', { level: 'error' }],
-            });
+            assert.deepEqual(
+                await importModule(
+                    fixture.consumer,
+                    '@fixture/esm',
+                    '[module.name, module.alpha(), module.alphaName()]',
+                ),
+                {
+                    file: 'index.js',
+                    value: ['@fixture/esm', { level: 'error' }, 'alpha!'],
+                },
+            );
             assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm/alpha', 'module.alpha("warn")'), {
                 file: 'index.js',
                 value: { level: 'warn' },
@@ -112,17 +136,20 @@ describe('an ESM-only package build', () => {
             );
         });
 
-        it(
-            'type-checks a consumer with the "nodenext" module resolution',
-            {
-                todo: 'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)',
-            },
-            async () => {
-                assert.equal(
-                    await typeCheck(fixture.consumer, source, { module: 'nodenext', moduleResolution: 'nodenext' }),
-                    '',
+        it('type-checks a consumer with the "nodenext" module resolution', async t => {
+            const diagnostics = await typeCheck(fixture.consumer, source, {
+                module: 'nodenext',
+                moduleResolution: 'nodenext',
+            });
+
+            // Delete this branch when the declarations have the extensions.
+            if (hasOnlyMissingExtensionErrors(diagnostics)) {
+                t.todo(
+                    'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)',
                 );
-            },
-        );
+                return;
+            }
+            assert.equal(diagnostics, '');
+        });
     });
 });
