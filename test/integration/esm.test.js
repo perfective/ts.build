@@ -11,6 +11,7 @@ import {
     importSpecifiers,
     readJson,
     requireModule,
+    snapshot,
     specifiersWithoutExtension,
     staleFiles,
     typeCheck,
@@ -57,6 +58,10 @@ describe('an ESM-only package build', () => {
 
         it('adds the ".js" extension to each relative import of each module', () => {
             assert.deepEqual(specifiersWithoutExtension(fixture.dist), []);
+        });
+
+        it('writes the same output in a second build in the same directory', () => {
+            assert.deepEqual(snapshot(fixture.dist), fixture.firstBuild);
         });
 
         it('removes the output of an earlier build and the TypeScript build info', () => {
@@ -211,8 +216,13 @@ describe('an ESM-only package build', () => {
                 );
                 return;
             }
-            // No build gives the correct type error yet: replace this line with an assertion of that error.
-            assert.fail(`The type check of the require has unexpected diagnostics:\n${diagnostics}`);
+            // TypeScript cannot find the types of each import, as Node.js cannot resolve the require.
+            const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
+            assert.deepEqual(
+                lines.map(line => /error TS2307: Cannot find module '([^']+)'/u.exec(line)?.[1]),
+                ['@fixture/esm', '@fixture/esm/alpha'],
+                diagnostics,
+            );
         });
 
         it('type-checks a consumer that reads the sub-package manifest ("node10" ignores "exports")', async () => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
     buildFixture,
@@ -15,6 +16,7 @@ import {
     requireModule,
     requireSpecifiers,
     settle,
+    snapshot,
     specifiersWithoutExtension,
     staleFiles,
     typeCheck,
@@ -27,6 +29,10 @@ const cjsDirectoryImportTodo =
 const dynamicImportTodo = 'The ESM build keeps a dynamic import ("./sum") without an extension (refer to ROADMAP.adoc)';
 const bareParentImportTodo =
     'The build keeps a bare parent import (".."), and the ESM loader does not import a directory (refer to ROADMAP.adoc)';
+const extendedRequireTodo =
+    'The CommonJS build keeps "./sum.js", and its require loads the ES module (refer to ROADMAP.adoc)';
+const commonJsDeclarationsTodo =
+    'A CommonJS consumer reads the ESM declarations of the "require" condition (refer to ROADMAP.adoc)';
 const declarationExtensionTodo =
     'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)';
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
@@ -98,15 +104,14 @@ describe('a dual package build', () => {
             ]);
         });
 
-        it('adds the extension to each relative file import, and keeps the package imports', () => {
+        it('adds the extension to each relative file import, and keeps the package imports', t => {
+            // The correct specifiers of each module: the ESM imports and the CommonJS requires.
             const expected = {
                 // A side-effect import ('./sum'), an import with the extension ('./sum.js'),
                 // and a dynamic import ('./sum').
-                // The ESM build keeps the dynamic import without an extension (refer to ROADMAP.adoc),
-                // and the CommonJS build keeps the ".js" extension, so its require loads the ES module.
                 'imports/index': [
-                    ['./sum', './sum.js', './sum.js'],
-                    ['./sum.cjs', './sum.cjs', './sum.js'],
+                    ['./sum.js', './sum.js', './sum.js'],
+                    ['./sum.cjs', './sum.cjs', './sum.cjs'],
                 ],
                 'imports/sum': [[], []],
                 'index': [
@@ -120,6 +125,10 @@ describe('a dual package build', () => {
                 ],
                 'math/operation': [[], []],
                 'math/product/twice': [['../sum.js'], ['../sum.cjs']],
+                'math/sum': [[], []],
+                'nested/index': [['../math/index.js'], ['../math/index.cjs']],
+                'parent/index': [['../index.js'], ['../index.cjs']],
+                'text/case': [[], []],
                 'text/format/label': [['../../math/sum.js'], ['../../math/sum.cjs']],
                 'text/greet': [['@fixture/vendor'], ['@fixture/vendor']],
                 'text/index': [
@@ -127,25 +136,67 @@ describe('a dual package build', () => {
                     ['./case.cjs', './format/label.cjs', './greet.cjs'],
                 ],
             };
+            // The current output of the known limitations (refer to ROADMAP.adoc).
+            // Delete an entry when the build gives the correct specifiers.
+            const limitations = {
+                'imports/index.js': ['./sum', './sum.js', './sum.js'],
+                'imports/index.cjs': ['./sum.cjs', './sum.cjs', './sum.js'],
+                'nested/index.js': ['../math.js'],
+                'nested/index.cjs': ['../math.cjs'],
+                'parent/index.js': ['..'],
+                'parent/index.cjs': ['..'],
+            };
+            const modules = files(fixture.dist)
+                .filter(file => file.endsWith('.js'))
+                .map(file => file.slice(0, -'.js'.length));
 
+            // Each module needs an entry.
+            assert.deepEqual(Object.keys(expected).sort(), modules);
+            const known = [];
             for (const [module, [esm, cjs]] of Object.entries(expected)) {
-                const js = fs.readFileSync(path.join(fixture.dist, `${module}.js`), 'utf-8');
-                const cjsCode = fs.readFileSync(path.join(fixture.dist, `${module}.cjs`), 'utf-8');
-
-                assert.deepEqual(importSpecifiers(js), esm, `${module}.js`);
-                assert.deepEqual(requireSpecifiers(cjsCode), cjs, `${module}.cjs`);
+                for (const [file, specifiers, correct] of [
+                    [`${module}.js`, importSpecifiers, esm],
+                    [`${module}.cjs`, requireSpecifiers, cjs],
+                ]) {
+                    const actual = specifiers(fs.readFileSync(path.join(fixture.dist, file), 'utf-8'));
+                    if (!isDeepStrictEqual(actual, correct)) {
+                        assert.deepEqual(actual, limitations[file] ?? correct, file);
+                        known.push(file);
+                    }
+                }
+            }
+            // Delete this branch when the build fixes the known limitations.
+            if (known.length > 0) {
+                t.todo(`The known limitations remain in ${known.join(', ')} (refer to ROADMAP.adoc)`);
             }
         });
 
         it('adds the extension of the module system to each relative import of each module', t => {
+            // The current output of the known limitations (refer to ROADMAP.adoc).
+            const limitations = ['imports/index.cjs: ./sum.js', 'parent/index.cjs: ..', 'parent/index.js: ..'];
             const missing = specifiersWithoutExtension(fixture.dist);
 
-            // Delete this branch when the build adds the extension to the bare parent import.
-            if (JSON.stringify(missing) === JSON.stringify(['parent/index.cjs: ..', 'parent/index.js: ..'])) {
-                t.todo(bareParentImportTodo);
-                return;
+            assert.deepEqual(
+                missing.filter(specifier => !limitations.includes(specifier)),
+                [],
+            );
+            // Delete this branch when the build fixes the known limitations.
+            if (missing.length > 0) {
+                t.todo(`The known limitations remain in ${missing.join(', ')} (refer to ROADMAP.adoc)`);
             }
-            assert.deepEqual(missing, []);
+        });
+
+        it('writes the same output in a second build in the same directory', () => {
+            // Asciidoctor writes the time of the build into the footer of the documentation.
+            const withoutBuildTime = output =>
+                Object.fromEntries(
+                    Object.entries(output).map(([file, content]) => [
+                        file,
+                        content.replace(/Last updated [^\n<]*/u, 'Last updated'),
+                    ]),
+                );
+
+            assert.deepEqual(withoutBuildTime(snapshot(fixture.dist)), withoutBuildTime(fixture.firstBuild));
         });
 
         it('removes the output of an earlier build', () => {
@@ -299,12 +350,49 @@ describe('a dual package build', () => {
             });
         });
 
-        it('requires the ES module of an import that has the ".js" extension', async () => {
-            // The CommonJS build keeps "./sum.js", and Node.js loads that ES module with require(esm).
-            assert.deepEqual(await requiredFiles(fixture.consumer, '@fixture/dual/imports'), [
-                'imports/index.cjs',
-                'imports/sum.cjs',
-                'imports/sum.js',
+        it('requires only the CommonJS files of an import that has the ".js" extension', async t => {
+            const loaded = await requiredFiles(fixture.consumer, '@fixture/dual/imports');
+
+            // Delete this branch when the CommonJS build changes "./sum.js" to "./sum.cjs".
+            // Node.js loads the ES module with require(esm), so a process has two instances of "sum".
+            if (isDeepStrictEqual(loaded, ['imports/index.cjs', 'imports/sum.cjs', 'imports/sum.js'])) {
+                t.todo(extendedRequireTodo);
+                return;
+            }
+            assert.deepEqual(loaded, ['imports/index.cjs', 'imports/sum.cjs']);
+        });
+
+        it('shares one instance of each module between the entry points', async () => {
+            const check = [
+                'console.log(JSON.stringify([',
+                '    root.sum === math.sum,',
+                '    root.text.shout === text.shout,',
+                "    root.text.word('a') instanceof text.Word,",
+                "    text.word('a') instanceof root.text.Word,",
+                ']));',
+            ];
+            const esm = [
+                "const root = await import('@fixture/dual');",
+                "const math = await import('@fixture/dual/math');",
+                "const text = await import('@fixture/dual/text');",
+            ];
+            const cjs = [
+                "const root = require('@fixture/dual');",
+                "const math = require('@fixture/dual/math');",
+                "const text = require('@fixture/dual/text');",
+            ];
+
+            assert.deepEqual(await evaluate(fixture.consumer, 'module', [...esm, ...check].join('\n')), [
+                true,
+                true,
+                true,
+                true,
+            ]);
+            assert.deepEqual(await evaluate(fixture.consumer, 'commonjs', [...cjs, ...check].join('\n')), [
+                true,
+                true,
+                true,
+                true,
             ]);
         });
 
@@ -356,7 +444,7 @@ describe('a dual package build', () => {
                             '[Object.keys(module).sort(), module.lower("A")]',
                         )
                     ).value,
-                    [['greet', 'label', 'lower', 'shout'], 'a'],
+                    [['Word', 'greet', 'label', 'lower', 'shout', 'word'], 'a'],
                 );
                 assert.deepEqual(
                     (await load(fixture.consumer, '@fixture/dual/math', 'Object.keys(module).sort()')).value,
@@ -488,6 +576,26 @@ describe('a dual package build', () => {
             // Delete this branch when the declarations have the extensions.
             if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])) {
                 t.todo(declarationExtensionTodo);
+                return;
+            }
+            assert.equal(diagnostics, '');
+        });
+
+        // TypeScript 6 allows require(esm) with "nodenext", but not with "node16" or "node18".
+        it('type-checks a CommonJS consumer with the "node16" module resolution', async t => {
+            const diagnostics = await typeCheck(
+                fixture.consumer,
+                source,
+                { module: 'node16', moduleResolution: 'node16' },
+                'cts',
+            );
+
+            // Delete this branch when a CommonJS consumer gets CommonJS declarations.
+            if (
+                /error TS1479:/u.test(diagnostics)
+                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, /error TS1479:/u])
+            ) {
+                t.todo(commonJsDeclarationsTodo);
                 return;
             }
             assert.equal(diagnostics, '');

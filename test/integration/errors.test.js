@@ -6,7 +6,8 @@ import { runBuild } from './fixture.js';
 const configErrorTodo =
     'The build logs an error in the TypeScript config (TS6053), and exits with code 0 (refer to ROADMAP.adoc)';
 
-// The build of the ESM-only fixture with an error in the source or in the TypeScript config.
+// The build of a fixture with an error in the source or in the TypeScript config.
+// A failed build can leave the output of its earlier steps in dist/ (refer to ROADMAP.adoc).
 describe('a package build with an error', () => {
     it('fails on a type error in the source, and leaves no output', async () => {
         const result = await runBuild('esm', {
@@ -16,6 +17,16 @@ describe('a package build with an error', () => {
         assert.notEqual(result.code, 0);
         assert.match(result.log, /TS2322/u);
         assert.equal(result.dist, null);
+    });
+
+    it('fails on a type error in a later compile step', async () => {
+        // "import.meta" is an error only in the CommonJS step (TS1343).
+        const result = await runBuild('dual', {
+            'src/math/sum.ts': content => `${content}export const where: string = import.meta.url;\n`,
+        });
+
+        assert.notEqual(result.code, 0);
+        assert.match(result.log, /TS1343/u);
     });
 
     it('fails on an error in the TypeScript config', async t => {

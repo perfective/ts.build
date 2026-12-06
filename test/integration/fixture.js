@@ -19,7 +19,10 @@ const tscBin = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 export const staleFiles = ['dist/stale.js', 'dist/math/stale.js', 'stale.tsbuildinfo'];
 
 /**
- * Copies the fixture project into a temporary directory and builds it with the Gulp CLI.
+ * Copies the fixture project into a temporary directory and builds it with the Gulp CLI two times.
+ * The second build runs in the same directory, as in a consumer project,
+ * so a build that depends on the state of an earlier build (for example, an incremental build) fails the tests.
+ * The tests check the output of the second build, and `firstBuild` has the output of the first build.
  *
  * The fixture installs this repository's `dist/` as `@perfective/build`,
  * so the build uses the published exports map, as a consumer does.
@@ -29,6 +32,8 @@ export async function buildFixture(name) {
     const directory = temporaryDirectory(name);
     try {
         const project = copyFixture(name, directory);
+        await build(name, project);
+        const firstBuild = snapshot(path.join(project, 'dist'));
         await build(name, project);
 
         const { name: packageName } = readJson(path.join(project, 'package.json'));
@@ -44,6 +49,7 @@ export async function buildFixture(name) {
             packageName,
             project,
             dist: path.join(project, 'dist'),
+            firstBuild,
             consumer,
             cleanup: () => fs.rmSync(directory, { recursive: true, force: true }),
         };
@@ -160,6 +166,15 @@ export function requireSpecifiers(code) {
     return [...code.matchAll(/\brequire\(\s*(["'])(.+?)\1\s*\)/gu)].map(match => match[2]).sort();
 }
 
+/**
+ * Returns the content of each file in the directory, by the relative path.
+ */
+export function snapshot(directory) {
+    return Object.fromEntries(
+        files(directory).map(file => [file, fs.readFileSync(path.join(directory, file), 'utf-8')]),
+    );
+}
+
 export function readJson(filepath) {
     return JSON.parse(fs.readFileSync(filepath, 'utf-8'));
 }
@@ -249,22 +264,20 @@ function packagePath(consumer, specifier, file) {
 /**
  * Returns the relative specifiers of the modules that do not have the extension of their module system:
  * `.js` for the static imports in a `.js` file, and `.cjs` for the `require()` calls in a `.cjs` file.
- * A specifier that already ends in `.js`, `.cjs`, or `.mjs` counts as extended:
- * the build keeps it unchanged, so a `.cjs` file can require a `.js` file (refer to `requiredFiles`).
+ * A relative specifier starts with `./` or `../`, or it is `.` or `..`.
+ * Thus, a `.js` specifier in a `.cjs` file is missing the `.cjs` extension: its `require()` loads an ES module.
  * The dynamic imports of a `.js` file are not checked:
  * the ESM build keeps them without an extension (refer to ROADMAP.adoc).
- * A relative specifier starts with `./` or `../`, or it is `.` or `..`.
  */
 export function specifiersWithoutExtension(dist) {
     return files(dist).flatMap(file => {
-        const code = fs.readFileSync(path.join(dist, file), 'utf-8');
-        const specifiers = file.endsWith('.cjs')
-            ? requireSpecifiers(code)
+        const [specifiers, extension] = file.endsWith('.cjs')
+            ? [requireSpecifiers, '.cjs']
             : file.endsWith('.js')
-              ? staticImportSpecifiers(code)
-              : [];
-        return specifiers
-            .filter(specifier => /^\.{1,2}(?:\/|$)/u.test(specifier) && !/\.[cm]?js$/u.test(specifier))
+              ? [staticImportSpecifiers, '.js']
+              : [() => [], ''];
+        return specifiers(fs.readFileSync(path.join(dist, file), 'utf-8'))
+            .filter(specifier => /^\.{1,2}(?:\/|$)/u.test(specifier) && !specifier.endsWith(extension))
             .map(specifier => `${file}: ${specifier}`);
     });
 }
