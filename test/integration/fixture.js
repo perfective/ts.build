@@ -326,6 +326,16 @@ export async function requiredFiles(consumer, specifier) {
 }
 
 /**
+ * Returns the absolute path (with the separators of the platform) of the file in the package that the consumer installs.
+ */
+export function installedFile(consumer, packageName, file) {
+    return path.join(
+        fs.realpathSync(path.join(consumer, 'node_modules', ...packageName.split('/'))),
+        ...file.split('/'),
+    );
+}
+
+/**
  * Returns the path of the file relative to the directory of the package of the specifier, with "/" separators.
  */
 function packagePath(consumer, specifier, file) {

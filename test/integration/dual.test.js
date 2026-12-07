@@ -12,6 +12,7 @@ import {
     hasOnlyMissingExtensionErrors,
     importModule,
     importSpecifiers,
+    installedFile,
     readJson,
     requiredFiles,
     requireModule,
@@ -37,11 +38,14 @@ const declarationExtensionTodo =
     'The declarations keep relative imports without an extension, which "nodenext" rejects (refer to ROADMAP.adoc)';
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
 const missingExportStar = /error TS2305: Module '"@fixture\/dual\/text"' has no exported member 'lower'\./u;
+// The ESM declarations of the "parent" sub-package keep the bare parent import ("..") that "nodenext" does not resolve.
+const unresolvedParent =
+    /node_modules\/@fixture\/dual\/parent\/index\.d\.ts\(\d+,\d+\): error TS2307: Cannot find module '\.\.' or its corresponding type declarations\./u;
 
 // The CommonJS declarations (".d.cts") for the "require" condition fix a known limitation (refer to ROADMAP.adoc).
 // The build must write them for each module or for none.
-function hasCommonJsDeclarations(dist) {
-    return files(dist).some(file => file.endsWith('.d.cts'));
+function hasCommonJsDeclarations(output) {
+    return output.some(file => file.endsWith('.d.cts'));
 }
 
 // The conditions of an entry point: the current conditions,
@@ -123,7 +127,7 @@ describe('a dual package build', () => {
                 'text/index.js',
                 'text/package.json',
             ];
-            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist)
+            const commonJsDeclarations = hasCommonJsDeclarations(files(fixture.dist))
                 ? output.filter(file => file.endsWith('.d.ts')).map(file => file.replace(/\.d\.ts$/u, '.d.cts'))
                 : [];
 
@@ -266,7 +270,7 @@ describe('a dual package build', () => {
     describe('package.json', () => {
         it('exports the root and each sub-package, sorted by name', () => {
             const json = readJson(path.join(fixture.dist, 'package.json'));
-            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist);
+            const commonJsDeclarations = hasCommonJsDeclarations(files(fixture.dist));
             const exports = Object.fromEntries(
                 ['.', './imports', './math', './nested', './parent', './text'].map(entry => [
                     entry,
@@ -295,7 +299,7 @@ describe('a dual package build', () => {
         });
 
         it('writes a package.json for each sub-package', () => {
-            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist);
+            const commonJsDeclarations = hasCommonJsDeclarations(files(fixture.dist));
             for (const name of ['imports', 'math', 'nested', 'parent', 'text']) {
                 const json = readJson(path.join(fixture.dist, `${name}/package.json`));
                 const exports = { '.': entryConditions('./index', commonJsDeclarations) };
@@ -430,9 +434,10 @@ describe('a dual package build', () => {
             );
 
             // Delete this branch when the ESM build adds the extension to the dynamic imports.
+            const missing = installedFile(fixture.consumer, '@fixture/dual', 'imports/sum');
             if (
                 /ERR_MODULE_NOT_FOUND/u.test(esm.error?.stderr)
-                && /Cannot find module '[^']*[\\/]@fixture[\\/]dual[\\/]imports[\\/]sum' /u.test(esm.error?.stderr)
+                && esm.error.stderr.includes(`Cannot find module '${missing}' `)
             ) {
                 t.todo(dynamicImportTodo);
                 return;
@@ -440,30 +445,28 @@ describe('a dual package build', () => {
             assert.deepEqual(esm, { value: { file: 'imports/index.js', value: 3 } });
         });
 
-        it('requires a module with a dynamic import, and loads only the CommonJS module', async () => {
-            // The files of the package that the dynamic import loads after the static requires.
-            const { value, loaded } = await evaluate(
-                fixture.consumer,
-                'commonjs',
-                [
-                    "const path = require('node:path');",
-                    "const imports = require('@fixture/dual/imports');",
-                    "const directory = path.dirname(require.resolve('@fixture/dual'));",
-                    'const before = Object.keys(require.cache);',
-                    'imports.lazySum(1, 2).then(value => {',
-                    '    const loaded = Object.keys(require.cache)',
-                    '        .filter(file => !before.includes(file))',
-                    "        .map(file => path.relative(directory, file).split(path.sep).join('/'));",
-                    '    console.log(JSON.stringify({ value, loaded }));',
-                    '});',
-                ].join('\n'),
-            );
-
-            assert.equal(value, 3);
-            // The dynamic import loads "sum.cjs", unless a static require has already loaded it.
+        it('requires a module with a dynamic import, and calls the CommonJS module', async () => {
+            // The consumer replaces "sum" of the CommonJS module with a function that counts its calls.
+            // A dynamic import of "sum.cjs" (a require or a native import) gets the module from the require cache.
+            // A dynamic import of the ES module "sum.js" does not call the counter.
             assert.deepEqual(
-                loaded.filter(file => file !== 'imports/sum.cjs'),
-                [],
+                await evaluate(
+                    fixture.consumer,
+                    'commonjs',
+                    [
+                        "const path = require('node:path');",
+                        "const imports = require('@fixture/dual/imports');",
+                        "const sumModule = require(path.join(path.dirname(require.resolve('@fixture/dual')), 'imports', 'sum.cjs'));",
+                        'const sum = sumModule.sum;',
+                        'let calls = 0;',
+                        'sumModule.sum = (a, b) => {',
+                        '    calls += 1;',
+                        '    return sum(a, b);',
+                        '};',
+                        'imports.lazySum(1, 2).then(value => console.log(JSON.stringify({ value, calls })));',
+                    ].join('\n'),
+                ),
+                { value: 3, calls: 1 },
             );
         });
 
@@ -524,7 +527,11 @@ describe('a dual package build', () => {
             const esm = await settle(importModule(fixture.consumer, '@fixture/dual/nested', 'module.sum(1, 1)'));
 
             // Delete this branch when the ESM build resolves the directory imports.
-            if (/Cannot find module '[^']*[\\/]@fixture[\\/]dual[\\/]math\.js'/u.test(esm.error?.stderr)) {
+            const missing = installedFile(fixture.consumer, '@fixture/dual', 'math.js');
+            if (
+                /ERR_MODULE_NOT_FOUND/u.test(esm.error?.stderr)
+                && esm.error.stderr.includes(`Cannot find module '${missing}' `)
+            ) {
                 t.todo(esmDirectoryImportTodo);
                 return;
             }
@@ -574,10 +581,12 @@ describe('a dual package build', () => {
             "import { add as importsAdd, lazySum } from '@fixture/dual/imports';",
             "import { Operation, sum as mathSum, twice } from '@fixture/dual/math';",
             "import { sum as nestedSum } from '@fixture/dual/nested';",
+            "import { sum as parentSum } from '@fixture/dual/parent';",
             "import { greet, label, lower, shout } from '@fixture/dual/text';",
             '',
             'export const add: Operation = mathSum;',
             'export const total: number = answer + sum(1, 2) + add(3, 4) + twice(5) + nestedSum(6, 7) + importsAdd(8, 9);',
+            'export const parentTotal: number = parentSum(1, 1);',
             'export const lazy: Promise<number> = lazySum(1, 2);',
             'export const words: string[] = [',
             '    greeting,',
@@ -616,6 +625,14 @@ describe('a dual package build', () => {
                 await typeCheck(fixture.consumer, invalid, { module: 'esnext', moduleResolution: 'bundler' }),
                 '',
             );
+            // The "bundler" check reads the declarations of the "import" condition.
+            // The CommonJS declarations (".d.cts") of the "require" condition must reject the calls too.
+            if (hasCommonJsDeclarations(files(fixture.dist))) {
+                assert.equal(
+                    await typeCheck(fixture.consumer, invalid, { module: 'node16', moduleResolution: 'node16' }, 'cts'),
+                    '',
+                );
+            }
         });
 
         it('type-checks an ES module consumer with the "nodenext" module resolution', async t => {
@@ -625,7 +642,7 @@ describe('a dual package build', () => {
             });
 
             // Delete this branch when the declarations have the extensions.
-            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])) {
+            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, unresolvedParent])) {
                 t.todo(declarationExtensionTodo);
                 return;
             }
@@ -643,8 +660,8 @@ describe('a dual package build', () => {
             // Delete this branch when the declarations have the extensions.
             // The CommonJS declarations (".d.cts") of the "require" condition must pass.
             if (
-                !hasCommonJsDeclarations(fixture.dist)
-                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])
+                !hasCommonJsDeclarations(files(fixture.dist))
+                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, unresolvedParent])
             ) {
                 t.todo(declarationExtensionTodo);
                 return;
@@ -667,9 +684,14 @@ describe('a dual package build', () => {
             // TS1479 stays after a fix of the declaration extensions, which removes the other known diagnostics.
             // The CommonJS declarations (".d.cts") of the "require" condition must pass.
             if (
-                !hasCommonJsDeclarations(fixture.dist)
+                !hasCommonJsDeclarations(files(fixture.dist))
                 && lines.some(line => /error TS1479:/u.test(line))
-                && lines.every(line => /error TS(?:1479|283[45]):/u.test(line) || missingExportStar.test(line))
+                && lines.every(
+                    line =>
+                        /error TS(?:1479|283[45]):/u.test(line)
+                        || missingExportStar.test(line)
+                        || unresolvedParent.test(line),
+                )
             ) {
                 t.todo(commonJsDeclarationsTodo);
                 return;
@@ -739,8 +761,11 @@ describe('a dual package rebuild after a change of the source', () => {
 
         assert.equal(await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }), '');
         // The "bundler" check reads the declarations of the "import" condition.
-        // The CommonJS declarations (".d.cts") of the "require" condition must change too.
-        if (hasCommonJsDeclarations(fixture.dist)) {
+        // The CommonJS declarations (".d.cts") of the "require" condition must change too,
+        // and the rebuild must keep the declaration layout of the first build.
+        const commonJsDeclarations = hasCommonJsDeclarations(Object.keys(fixture.firstBuild));
+        assert.equal(hasCommonJsDeclarations(files(fixture.dist)), commonJsDeclarations);
+        if (commonJsDeclarations) {
             assert.equal(
                 await typeCheck(fixture.consumer, source, { module: 'node16', moduleResolution: 'node16' }, 'cts'),
                 '',
