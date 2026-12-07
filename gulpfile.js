@@ -2,7 +2,7 @@ import gulp from 'gulp';
 import * as perfective from './src/gulp/index.js';
 
 function source() {
-    return perfective.copy('./src/**/*.js', './dist')();
+    return perfective.copy(['./src/**/*.js', '!./src/**/*.spec.js'], './dist')();
 }
 
 function tsConfig() {

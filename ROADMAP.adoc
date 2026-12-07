@@ -32,6 +32,14 @@ also when the workflows did not change.
 The pilot did not use that comment, so that case did not occur.
 A separate repository avoids it.
 Choose before the rollout below.
+* Before `ts.common` pins a version of the reusable workflows with the `npm install --force` path,
+change the "Running in CI" section of its `update-dependency` skill in the same PR:
+after an `ERESOLVE` failure, a `@perfective/build` update that raises its peer ranges
+follows "Dependency updates" in its `AGENTS.md` and commits,
+instead of **NEEDS HUMAN** with no commit.
+Its clean-install check (`npm ci --ignore-scripts`) and `npm update <package>` are in the allow-lists.
+Otherwise, the skill and the workflow note conflict.
+Do the same in each other caller whose skill forbids `--force`.
 * Roll the callers out to `ts.common`, `eslint-config-angular`, and `eslint-config-react`.
 Each repository first needs the signed-tag release process,
 the `npm` environment, npm trusted publishing,
@@ -76,8 +84,6 @@ Required before any major changes.
 
 * Lint the package's own JavaScript code and type-check it with TypeScript
 without introducing circular dependencies (`@perfective/eslint-config` depends on `@perfective/build`).
-* Add integration tests to verify that consumers (`ts.common`, `eslint-config`) still build
-(Perfective packages target 100% coverage; this repo has no tests yet).
 * If the Workflow Change check ever flags a change that nobody expected,
 move Dependency Review to a trigger that runs from `main` (`workflow_run`).
 The Claude and Publish PR workflows already take requests only from `issues` and `issue_comment` events,
@@ -87,7 +93,7 @@ because it has the secret and runs from `main` with the base repository's token.
 * Keep the code of the dev dependencies out of the jobs that have `id-token: write`
 (Claude, Dependency Review, Cursor Fix, and Publish PR).
 `isolated_npm` hides the OIDC request variables from the workflow npm commands,
-but `npm run lint`, `lint:build`, and `dist`, which Claude runs, still have them.
+but `npm run lint`, `lint:build`, `dist`, `test:build`, and `test:integration`, which Claude runs, still have them.
 That code can also push a verified commit as `claude[bot]` or change the execution file of the Claude action,
 so the Cursor Fix check of the commit of the run does not hold against it.
 The Claude action needs `id-token: write` for its App token, so the fix is a larger design:
@@ -122,6 +128,22 @@ The goal is to depend only on TypeScript, Prettier, and Jest.
 (e.g., `rewriteRelativeImportExtensions` or `.js` extensions in imports with `module: nodenext`).
 Requires changing imports in `ts.common`.
 * Replace the Gulp tasks.
+The integration tests (`npm run test:integration`) check the behavior of the fixture builds.
+After the replacement, the assertions in `test/integration/*.test.js` must pass without changes.
+Only the build files of the fixtures and the build step in `test/integration/fixture.js` change.
+* Before the first change of the replacement, add temporary golden baselines in a separate PR:
+commit the full output of each fixture build from the current Gulp pipeline, on the reviewed lockfile,
+and compare each later build with it.
+Formatting differs between Babel and `tsc` output, so normalize both sides before the comparison
+(format the JavaScript with Prettier and compare the `package.json` files as parsed JSON).
+Each remaining difference becomes a new integration assertion or a recorded decision.
+Pause the Renovate updates of `typescript` and `@babel/*` until the replacement lands,
+so a dependency update does not change the baselines.
+* Remove the `.js` and `.cjs` baselines when Gulp is removed.
+Keep the `package.json` and `.d.ts` baselines only if they stay stable under Renovate updates.
+* Decide how to support directory imports (`'./dir'`):
+`rewriteRelativeImportExtensions` rewrites only relative imports that have a `.ts` extension,
+so it does not resolve a directory to `./dir/index.js`.
 * Migrate this package from hand-written ESM JavaScript to TypeScript without a painful self-rebuild cycle.
 
 === Package output
@@ -157,16 +179,52 @@ so `Array.prototype.includes`, `Object.entries`, and string padding stay visible
 
 === Known limitations
 
-* `babelPluginRequireExtension` only handles `require()` calls that initialize a variable
-(`const`, `let`, or `var`, e.g., `var x = require('./y')`)
-and fails the build on any other `require()` call with a string literal
-(e.g., `__importDefault(require('./y'))`) and on `require()` without arguments,
-so CommonJS output does not support default or namespace imports, `export * from`, `export * as ns from`,
-side-effect imports, or dynamic `import()`.
-`export * as ns from` emits an assignment (`exports.ns = require('./y')`)
-and fails even without `esModuleInterop`.
 * `babelPluginRequireExtension` does not resolve directories
 (`const dir = require('./dir')` becomes `const dir = require('./dir.cjs')`).
+The `dual` integration fixture has a `todo` test for it.
 * `babelPluginImportExtension` resolves directories relative to the compiled file path,
 which `gulp-typescript` places in `outDir` when it is set (as in the documented `tsconfig.build.json`),
 so on a clean build `'./dir'` becomes `'./dir.js'`.
+The `dual` integration fixture has a `todo` test for it.
+* The declarations keep relative imports without an extension (`'./sum'`),
+so a consumer with `"moduleResolution": "nodenext"` and `"skipLibCheck": false` fails the type check (TS2835).
+The integration fixtures have `todo` tests for it.
+* The TypeScript tasks do not fail on an error in the TypeScript config,
+for example an `extends` that does not resolve (TS6053).
+`gulp-typescript` writes the error to the log and builds with the default compiler options,
+and the Gulp CLI exits with code 0.
+A type error in the source fails the build.
+`test/integration/errors.test.js` checks both, with a `todo` test for the error in the config.
+* The Babel plugins do not change the bare `'.'` and `'..'` specifiers (`relativePathPattern` needs a `/`).
+The ESM output keeps `from '..'`, and the import fails with `ERR_UNSUPPORTED_DIR_IMPORT`.
+The CommonJS output keeps `require('..')`, which works only when the directory has a `package.json`
+with `"main": "./index.cjs"` (as `dist/` and the sub-packages have).
+Otherwise, it loads `index.js` (the ES module) through `require(esm)`.
+The declarations keep `from '..'` too, which a `nodenext` consumer does not resolve (TS2307).
+The `parent` sub-package of the `dual` integration fixture has `todo` tests for it.
+* `babelPluginImportExtension` does not change dynamic imports:
+`import('./x')` keeps the specifier without an extension in the ESM output and fails at runtime.
+The CommonJS output gets `require('./x.cjs')`.
+In the `dual` integration fixture, "imports a module with a dynamic import" is a `todo` test for the ESM call,
+and "requires a module with a dynamic import" checks the CommonJS call.
+* `babelPluginRequireExtension` keeps a relative specifier that already has an extension,
+so `import { x } from './x.js'` becomes `require('./x.js')` in the CommonJS output,
+and Node.js loads the ES module `x.js` with `require(esm)`.
+When another module requires `x.cjs`, a CommonJS process has two instances of the module (`x.cjs` and `x.js`).
+This becomes the common case when the imports of `ts.common` get the `.js` extensions.
+The `dual` integration fixture has `todo` tests for it.
+* The `exports` of an ESM-only package list the `types` condition first, outside the `import` condition.
+Thus, a CommonJS TypeScript consumer with `"moduleResolution": "nodenext"` type-checks an import of the package,
+but the `require()` fails at runtime with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+The `esm` integration fixture has a `todo` test for it.
+* The `require` condition of a dual package resolves the types to `index.d.ts` in a `"type": "module"` package,
+so a CommonJS TypeScript consumer reads ESM declarations.
+With `"module": "node16"` or `"node18"`, TypeScript reports TS1479 for each import of the package
+(`"nodenext"` in TypeScript 6 allows `require(esm)`).
+A fix of the declaration extensions does not change this: it needs `.d.cts` files or nested `types` conditions.
+The `dual` integration fixture has a `todo` test for it.
+* A build that fails in a later step keeps the output of the earlier steps in `dist/`
+(for example, the ESM files when the CommonJS step fails).
+A failed build must leave no `dist/`, so a release cannot publish a partial package.
+A build that fails in the first compile step already leaves no `dist/` (`noEmitOnError` and the `clean` task).
+`test/integration/errors.test.js` has a `todo` test for the failure in a later step.

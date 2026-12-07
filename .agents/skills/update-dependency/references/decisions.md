@@ -27,8 +27,12 @@ Do not make up a rule audit, a metadata snapshot, or a migration guide.
 - Do not add a dependency, remove a dependency, or change the `package.json` scripts,
   unless the maintainer asks.
   These changes are **NEEDS HUMAN**.
-- Do not use `npm install --save-exact`, `--force`, or `--legacy-peer-deps`.
+- Do not use `npm install --save-exact` or `--legacy-peer-deps`.
   Edit the ranges, and then run `npm install` to make the lockfile agree.
+- `npm install --force` is only for packages that must move together past the peer ranges of their old versions
+  (refer to step 4 of the skill).
+  The committed lockfile must install with a plain `npm ci`, and `npm ls --all` must report no `invalid` package.
+- `--legacy-peer-deps` ignores all peer ranges, so it hides a conflict instead of resolving it.
 
 ## TypeScript
 
@@ -90,6 +94,10 @@ For these updates, keep the label, and write in the report that you kept it.
 Select the verb in the title from the SemVer level of the version change: `Patch`, `Update`, or `Upgrade`.
 Do not use backticks in the title, for example `Update @babel/core to v7.29.6`.
 A lock file maintenance PR has the title `Refresh the lockfile` and no body.
+
+For packages that move together with `npm install --force`,
+name the package that needs the others in the title,
+and list each other package with its new range in the body.
 
 Add a body only for a configuration change or a behavior change that consumers can see.
 Write one list item for each change.

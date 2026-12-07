@@ -122,7 +122,8 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
     - When `outDir` is set, `gulp-typescript` gives a filename in the output tree.
       Thus, on a clean build, the plugin cannot find the directory, and `./dir` becomes `./dir.<ext>`.
 - Use `babelPluginRequireExtension` directly.
-  It changes variable initializers, for example `var x = require('./y')`.
+  It changes each `require()` call with a relative string literal,
+  for example `var x = require('./y')` and `__importDefault(require('./y'))`.
   For known limits, refer to [ROADMAP.adoc](ROADMAP.adoc).
 
 ## Documentation
@@ -153,6 +154,9 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
   Do not put a period at the end.
   Most commits need only a title.
 - Make one dependency change in each commit.
+  The exception is packages that must move together past the peer ranges of their old versions
+  (refer to the `update-dependency` skill):
+  each commit must install with a plain `npm ci`, so they go in one commit.
   Select the verb from the version change of the dependency:
     - Patch update: `Patch <package> to v<X.Y.Z>`.
     - Minor update: `Update`.
@@ -263,8 +267,9 @@ Release steps:
       Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
       The version must have a changelog section.
-    - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, and `npm run dist`.
-      This caller leaves `run-tests` unset, so the job does not run tests.
+    - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, `npm run test:build`,
+      `npm run dist`, and `npm run test:integration`.
+      This caller sets `run-tests` and `run-integration-tests` to `true`.
       It uploads `dist/` as an artifact in the same run, and the `npm` job downloads it.
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
@@ -570,7 +575,8 @@ and the few writes that its task needs:
 It calls [reusable-ci.yaml](.github/workflows/reusable-ci.yaml).
 It sets `permissions: contents: read`.
 The checks are `build / Build (22.x)`, `build / Build (24.x)`, and `build / Build (26.x)`.
-It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `24.x`, and `26.x`.
+It runs `npm ci`, `npm run lint:build`, `npm run test:build`, `npm run dist`, and `npm run test:integration`
+on Node.js `22.x`, `24.x`, and `26.x`.
 
 ### Reusable workflows
 
@@ -585,12 +591,14 @@ Cursor Fix finds Dependency Review runs by the caller file name `dependency-revi
 `perfective/eslint-config` calls these files.
 No other repository outside this one does.
 
-| File                                                               | Input           | Type    | Default                  |
-| ------------------------------------------------------------------ | --------------- | ------- | ------------------------ |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions` | string  | `["22.x","24.x","26.x"]` |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`     | boolean | `false`                  |
-| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`     | boolean | `false`                  |
-| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`  | string  | the file default         |
+| File                                                               | Input                   | Type    | Default                  |
+| ------------------------------------------------------------------ | ----------------------- | ------- | ------------------------ |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions`         | string  | `["22.x","24.x","26.x"]` |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`             | boolean | `false`                  |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-integration-tests` | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`             | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-integration-tests` | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`          | string  | the file default         |
 
 [`reusable-cursor-review.yaml`](.github/workflows/reusable-cursor-review.yaml)
 and [`reusable-workflow-change.yaml`](.github/workflows/reusable-workflow-change.yaml) have no inputs.
@@ -602,8 +610,10 @@ The caller passes the secret by name.
 `node-versions` is a JSON array.
 The matrix reads it with `fromJSON`.
 When `run-tests` is `true`, that job runs `npm run test:build` after `npm run lint:build`.
-This repository leaves the CI inputs at their defaults,
-so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run tests.
+When `run-integration-tests` is `true`, it runs `npm run test:integration` after `npm run dist`,
+because the integration tests build the fixtures with `dist/`.
+This repository sets both test inputs to `true` and leaves `node-versions` at its default,
+so CI runs the unit and integration tests on Node.js `22.x`, `24.x`, and `26.x`.
 
 [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml),
 [`reusable-dependency-review.yaml`](.github/workflows/reusable-dependency-review.yaml),
@@ -640,6 +650,8 @@ The other two workflows declare it so every caller passes the same inputs.
 `verify-scripts` is the npm scripts Claude can run, separated by spaces.
 A step before Claude checks each name and writes one `Bash(npm run <script>)` rule,
 and it writes the same list as the verification sentence in the prompts.
+The callers in this repository pass `lint lint:build dist test:build test:integration`:
+`test:integration` needs the `dist/` directory that `npm run dist` writes, so `dist` comes before it.
 `webfetch-domains` is the `WebFetch` domains, separated by spaces.
 The default is `github.com`, `raw.githubusercontent.com`, `www.npmjs.com`,
 `www.typescriptlang.org`, `babeljs.io`, `gulpjs.com`, `prettier.io`, and `jestjs.io`.
@@ -681,10 +693,13 @@ The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 `node-version` is the Node.js version of `build`.
 Renovate updates the `node-version` input default in `reusable-*.yaml`.
 When `run-tests` is `true`, `build` runs `npm run test:build` after `npm run lint:build`.
-This repository leaves both inputs at their defaults,
+When `run-integration-tests` is `true`, `build` runs `npm run test:integration` after `npm run dist`,
+before it uploads `dist/`.
+The integration tests build the fixtures in temporary directories, so they do not change `dist/`.
+This repository sets both test inputs to `true` and leaves `node-version` at its default,
 so Publish builds with the `node-version` default
 in [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml)
-and does not run tests.
+and does not publish a package that fails a test.
 The workflow outputs are the outputs of `verify`:
 `sha`, `name`, `version`, `branch`, `major`, and `minor`.
 `verify` reads `vars.RELEASE_SIGNING_KEYS` and `vars.RELEASE_SIGNING_GPG_KEYS`.
@@ -896,6 +911,14 @@ The jobs are in [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml)
 
 The general Claude workflow skips issues with the `release` label,
 issues with a title that starts with `Release @perfective/build v`, and Publish PRs.
+The label and the title skip only issues: a PR comment always reaches the branch check.
+The branch selects a Publish PR (`publish-vX.Y.Z` in this repository), not the title.
+A PR that Claude opened for an issue (`feature/issue-<number>-...`) is a Claude issue PR,
+also when its title is `Publish vX.Y.Z`.
+The general Claude workflow handles its requests,
+and the Publish PR workflow ends its `prepare` job without a version and without a failure.
+A Publish PR keeps its `Publish vX.Y.Z` title:
+the Publish PR workflow selects a PR comment by that title, so with another title neither workflow takes the request.
 To start the [release workflow](#release-process) from an issue,
 give the open issue a valid `Release @perfective/build vX.Y.Z` title and add the `claude` label.
 Use `@claude` on an open Publish PR to request a follow-up.
@@ -917,9 +940,20 @@ Comments from anyone else are only input.
   If a request is on the issue after Claude opens a PR, Claude tells the maintainer to use the PR.
 - Claude CI uses the signed GitHub API commit tool.
   The workflows do not permit `git commit`, `git push`, `git merge`, `git rebase`, or `git pull`.
-- Claude can run `npm run lint`, `npm run lint:build`, and `npm run dist`.
-- If `npm ci` and `npm install` both fail, report the error as **NEEDS HUMAN**.
-  Do not commit the work.
+- Claude can run `npm run lint`, `npm run lint:build`, `npm run dist`, `npm run test:build`, and `npm run test:integration`.
+- Claude can run `npm ci`, `npm ci --ignore-scripts`, `npm install`, `npm install --force`, and `npm update`.
+  The jobs set `npm_config_ignore_scripts`, so these commands do not run scripts.
+- If `npm ci` and `npm install` both fail, the install step reads the output of `npm install`.
+    - When npm reports `code ERESOLVE`, the commit tools stay on.
+      When the `update-dependency` skill allows `npm install --force` for the error
+      (for example, a `@perfective/build` update in a consumer that raises its peer ranges),
+      Claude follows its steps and commits only when `npm ls --all` reports no `invalid` package,
+      a plain `npm ci` passes, and the full verification passes.
+      Otherwise, Claude reports the error as **NEEDS HUMAN** and does not commit the work.
+      Only the prompt stops that commit.
+    - For any other error (for example, a registry outage), the commit tools are off,
+      and Claude reports the error as **NEEDS HUMAN**.
+    - `--legacy-peer-deps` stays prohibited.
 - For dependency or config work on Renovate PRs, use `update-dependency`.
 
 ### Dependency Review
@@ -1362,8 +1396,9 @@ Other rules:
 
 - Request dependency fixes as follow-up commits.
 - Do not put workflow, README, or changelog edits in dependency PRs.
-- This repository has no test suite.
-  Do not request a test suite on a dependency PR or a fix PR.
+- When a change alters the behavior of `src/**`, request a matching change in its `*.spec.js` file.
+  When it changes the output of a consumer build, request a matching change in `test/integration/`.
+  Do not request new tests on a dependency PR.
 
 ## Verifying changes
 
@@ -1371,6 +1406,41 @@ Other rules:
     This command writes Prettier fixes.
 2.  Before you finish, run `npm run lint:build` to check the formatting.
 3.  Run `npm run dist` to build the package.
+4.  Run `npm run test:build` to run the unit tests with the 100% coverage thresholds.
+    `npm test` runs the tests without coverage.
+5.  Run `npm run test:integration` to build the fixture packages with the `dist/` of step 3.
+
+The tests use the built-in `node:test` runner and add no dependencies.
+Each test file runs in its own process, so a test can change the working directory to a temporary directory.
+
+- Unit tests: each `src/**/*.js` file has a `*.spec.js` file next to it.
+  The `source` task of `gulpfile.js` does not copy the `*.spec.js` files into `dist/`.
+- Integration tests: `test/integration/*.test.js` build the projects in `test/fixtures/` with the Gulp CLI.
+    - `dual` is built like `@perfective/common` (ESM, CommonJS, and declarations).
+      `esm` is built like `@perfective/eslint-config` (ESM and declarations, with manual exports).
+    - Each test copies a fixture into a temporary directory
+      and installs this repository's `dist/` as `@perfective/build`, so the build uses the published exports.
+      A TypeScript error in the build log fails the build:
+      the Gulp tasks do not fail on an error in the TypeScript config (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+    - The tests check behavior, not bytes: the output files, the import specifiers of each module,
+      the `package.json` files, `import` and `require` of each entry point in a consumer project,
+      the files that a `require` loads, and a `tsc` check of an ES module and a CommonJS consumer.
+      Each fixture builds two times in the same directory, and the tests check the second build.
+      Another build changes a value and its type before the second build,
+      and checks the changed output and declarations.
+    - The consumer project installs the package that `npm pack` creates from `dist/`,
+      outside the build tree of the fixture, with only the fixture packages that it declares in `dependencies`.
+      A test that needs an optional peer dependency creates another consumer with it.
+      `errors.test.js` checks that a build with an error fails.
+      A consumer process fails the test when it writes to stderr, for example a warning of Node.js.
+    - The assertions in `test/integration/*.test.js` must pass without changes after the Gulp and Babel removal
+      (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+      The build files of the fixtures and the build step in `test/integration/fixture.js` change with it.
+    - A test of a known limitation asserts the correct behavior.
+      It marks itself `todo` (with `t.todo()`) only when it fails with the known error,
+      for example only TS2834 and TS2835 diagnostics.
+      Any other failure fails the run, and the correct result passes as a normal test.
+      When a change fixes the limitation, delete the `todo` branch.
 
 To run one task, use `npx gulp clean` or `npx gulp documentation`.
 

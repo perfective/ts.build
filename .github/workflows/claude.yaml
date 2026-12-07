@@ -19,5 +19,6 @@ jobs:
         uses: ./.github/workflows/reusable-claude.yaml
         with:
             package-name: '@perfective/build'
+            verify-scripts: 'lint lint:build dist test:build test:integration'
         secrets:
             CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

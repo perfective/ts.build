@@ -50,6 +50,8 @@ jobs:
         # on a Publish PR (a `publish-vX.Y.Z` branch in this repository).
         # An issue comment has no head ref, so the title `Publish v...` selects it;
         # the step then checks the branch.
+        # A `Publish v...` PR from another branch (a release PR that Claude opened for an issue)
+        # ends the job without a version and without a failure: the general `Claude` workflow handles it.
         # The step checks that the sender has write access: the label event has no author association,
         # and `MEMBER` includes organization members with read access only.
         if: >-
@@ -88,6 +90,21 @@ jobs:
                   PACKAGE: ${{ inputs.package-name }}
               run: |
                   set -euo pipefail
+                  if [ "${EVENT}" != "issues" ]; then
+                      # A Publish PR comes from a `publish-vX.Y.Z` branch in this repository.
+                      # A release PR that Claude opened for an issue (`feature/issue-<number>-...`)
+                      # can have the title `Publish vX.Y.Z` too: it is a Claude issue PR,
+                      # and the general `Claude` workflow handles the request.
+                      # Then this job ends without a version, and `publish-pr` does not run.
+                      pull="$(gh api "/repos/${REPO}/pulls/${NUMBER}")"
+                      head_ref="$(jq -r --arg repo "${REPO}" \
+                          'select(.head.repo.full_name == $repo) | .head.ref' <<<"${pull}")"
+                      if [[ ! "${head_ref}" =~ ^publish-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+                          echo "::notice::PR #${NUMBER} is not a Publish PR (a publish-vX.Y.Z branch in ${REPO})."
+                          exit 0
+                      fi
+                      version="${BASH_REMATCH[1]}"
+                  fi
                   # The `claude` label approves the release, and a user with triage access can add labels.
                   # A comment needs write access too: the `MEMBER` association includes
                   # organization members with read access only, and the job queues behind the release lock.
@@ -123,19 +140,11 @@ jobs:
                       fi
                       issue="${NUMBER}"
                   else
-                      # A Publish PR comes from a `publish-vX.Y.Z` branch in this repository.
-                      pull="$(gh api "/repos/${REPO}/pulls/${NUMBER}")"
-                      head_ref="$(jq -r --arg repo "${REPO}" \
-                          'select(.head.repo.full_name == $repo) | .head.ref' <<<"${pull}")"
-                      if [[ ! "${head_ref}" =~ ^publish-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-                          echo "::error::PR #${NUMBER} is not a Publish PR (a publish-vX.Y.Z branch in ${REPO})."
-                          exit 1
-                      fi
+                      # The first check read the PR and the version from its branch.
                       if [ "$(jq -r '.state' <<<"${pull}")" != "open" ]; then
                           echo "::error::PR #${NUMBER} is not open."
                           exit 1
                       fi
-                      version="${BASH_REMATCH[1]}"
                       # The open release issue for this version (empty when there is none).
                       issue="$(gh issue list --state open --limit 200 --json number,title \
                           | jq -r --arg title "Release ${PACKAGE} v${version}" \
@@ -151,6 +160,8 @@ jobs:
     publish-pr:
         name: Open or fix the Publish PR
         needs: prepare
+        # No version: the request is on a PR that is not a Publish PR.
+        if: needs.prepare.outputs.version != ''
         concurrency:
             group: publish-pr-${{ needs.prepare.outputs.version }}
             cancel-in-progress: false
@@ -491,7 +502,7 @@ jobs:
 
             - name: Run Claude Code
               id: claude
-              uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+              uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
                   # `main` requires signed commits: commit through the GitHub API, so GitHub signs the commit.

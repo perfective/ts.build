@@ -1,0 +1,13 @@
+{
+    "name": "@fixture/peer",
+    "version": "1.0.0",
+    "description": "An optional peer dependency of the fixtures, that only a sub-path of the package imports",
+    "license": "MIT",
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./index.d.ts",
+            "default": "./index.js"
+        }
+    }
+}

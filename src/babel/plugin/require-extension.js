@@ -7,8 +7,9 @@ export function babelPluginRequireExtension(_babel) {
 }
 
 function commonJsExtension(path) {
-    if (path.get('callee').isIdentifier({ name: 'require' }) && path.get('arguments.0').isStringLiteral()) {
-        cjsExtension(path.container.init.arguments[0]);
+    // Babel 8 returns `undefined` for the path of a missing argument, for example in `require()`.
+    if (path.get('callee').isIdentifier({ name: 'require' }) && path.get('arguments.0')?.isStringLiteral()) {
+        cjsExtension(path.node.arguments[0]);
     }
 }
 

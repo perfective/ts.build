@@ -15,3 +15,6 @@ permissions:
 jobs:
     build:
         uses: ./.github/workflows/reusable-ci.yaml
+        with:
+            run-tests: true
+            run-integration-tests: true

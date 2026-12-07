@@ -27,14 +27,17 @@
         "lint": "npm run lint:prettier",
         "lint:build": "npm run lint:prettier:build",
         "lint:prettier": "prettier --write .",
-        "lint:prettier:build": "prettier --check ."
+        "lint:prettier:build": "prettier --check .",
+        "test": "node --test \"src/**/*.spec.js\"",
+        "test:build": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-exclude=\"src/**/*.spec.js\" --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \"src/**/*.spec.js\"",
+        "test:integration": "node --test \"test/**/*.test.js\""
     },
     "peerDependencies": {
         "@babel/core": "^7.29.0 || ^8.1.0",
         "@types/jest": "^30.0.0",
         "gulp": "^5.0.1",
         "jest": "^30.5.2",
-        "prettier": "^3.10.1",
+        "prettier": "^3.10.2",
         "ts-jest": "^29.4.15",
         "typescript": "~6.0.3"
     },
@@ -61,7 +64,7 @@
     "dependencies": {
         "@asciidoctor/gulp-asciidoctor": "^2.2.5",
         "del": "^9.0.1",
-        "glob": "^15.0.0",
+        "glob": "^15.0.2",
         "gulp": "^5.0.1",
         "gulp-babel": "^8.1.0",
         "gulp-json-editor": "^2.6.0",
@@ -70,7 +73,7 @@
         "vinyl": "~3.0.1"
     },
     "devDependencies": {
-        "prettier": "~3.10.1",
+        "prettier": "~3.10.2",
         "typescript": "~6.0.3"
     }
 }
