@@ -31,6 +31,8 @@ on:
 # Jobs set `contents: read`. The caller job is the ceiling, and it does not grant `id-token`.
 permissions: {}
 
+# Each `$/.github/actions/...` step loads the action from the repository and commit of this file, not from the caller,
+# and it needs no checkout. The actions are JavaScript, with unit tests next to them.
 jobs:
     verify:
         name: Verify the tag
@@ -92,22 +94,32 @@ jobs:
                   node-version: ${{ inputs.node-version }}
 
             - name: Install dependencies
-              run: npm ci --ignore-scripts
+              uses: $/.github/actions/npm-run
+              with:
+                  command: ci
 
             - name: Run linters
-              run: npm run lint:build
+              uses: $/.github/actions/npm-run
+              with:
+                  command: run lint:build
 
             - name: Run tests
               if: ${{ inputs.run-tests }}
-              run: npm run test:build
+              uses: $/.github/actions/npm-run
+              with:
+                  command: run test:build
 
             - name: Build package
-              run: npm run dist
+              uses: $/.github/actions/npm-run
+              with:
+                  command: run dist
 
             # The integration tests build the fixtures in temporary directories. They do not change `dist/`.
             - name: Run integration tests
               if: ${{ inputs.run-integration-tests }}
-              run: npm run test:integration
+              uses: $/.github/actions/npm-run
+              with:
+                  command: run test:integration
 
             - name: Upload the package
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,10 @@
+name: npm Run
+description: >-
+    Runs one npm command of the build in the checkout: `ci` (`npm ci --ignore-scripts`) or `run <script>`.
+inputs:
+    command:
+        description: '`ci` or `run <script>`.'
+        required: true
+runs:
+    using: node24
+    main: main.js

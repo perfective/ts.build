@@ -603,6 +603,8 @@ the Claude, Publish, and Cursor Fix rules (`claude.js`, `publish.js`, `cursor.js
   It needs runner 2.336.0 or later.
 - Each action takes its dependencies (the GitHub client, `exec`, `sleep`, the clock) as arguments,
   so the unit tests run it without the network, a runner, or a delay.
+- The `npm-run` action runs each npm command of the CI and Publish builds in `bash -e`, the shell of a `run:` step.
+  Thus, bash reads a `BASH_ENV` file that an earlier step wrote to `GITHUB_ENV`, and a missing npm exits 127.
 - `npm test` runs `src/**/*.spec.js` and `.github/actions/**/*.spec.js`.
   `npm run test:build` requires 100% line, branch, and function coverage of both, except `main.js` and `lib/testing.js`.
 - Prettier formats the actions. ESLint does not check them.
