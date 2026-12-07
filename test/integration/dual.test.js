@@ -9,7 +9,6 @@ import {
     commonJsSpecifiers,
     evaluate,
     files,
-    hasOnlyMissingExtensionErrors,
     importModule,
     importSpecifiers,
     installedFile,
@@ -39,8 +38,29 @@ const declarationExtensionTodo =
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
 const missingExportStar = /error TS2305: Module '"@fixture\/dual\/text"' has no exported member 'lower'\./u;
 // The ESM declarations of the "parent" sub-package keep the bare parent import ("..") that "nodenext" does not resolve.
+// TypeScript can print the path with the separator of the platform.
 const unresolvedParent =
-    /node_modules\/@fixture\/dual\/parent\/index\.d\.ts\(\d+,\d+\): error TS2307: Cannot find module '\.\.' or its corresponding type declarations\./u;
+    /node_modules[\\/]@fixture[\\/]dual[\\/]parent[\\/]index\.d\.ts\(\d+,\d+\): error TS2307: Cannot find module '\.\.' or its corresponding type declarations\./u;
+const bareParentDeclarationTodo =
+    'The declarations keep a bare parent import (".."), which "node16" and "nodenext" do not resolve (refer to ROADMAP.adoc)';
+// The known limitations of the declarations that a "nodenext" consumer reports, and their "todo" messages.
+const declarationLimitations = [
+    [/error TS283[45]:/u, declarationExtensionTodo],
+    [unresolvedParent, bareParentDeclarationTodo],
+];
+
+// Returns the "todo" messages of the known limitations in the diagnostics,
+// or no messages when the diagnostics have another error.
+// The unresolved "export *" is a consequence of the missing extensions, not a limitation of its own.
+function knownLimitations(diagnostics, limitations) {
+    const lines = diagnostics.split(/\r?\n/u).filter(line => line.trim() !== '');
+    const known = lines.every(
+        line => missingExportStar.test(line) || limitations.some(([pattern]) => pattern.test(line)),
+    );
+    return known
+        ? limitations.filter(([pattern]) => lines.some(line => pattern.test(line))).map(([, todo]) => todo)
+        : [];
+}
 
 // The CommonJS declarations (".d.cts") for the "require" condition fix a known limitation (refer to ROADMAP.adoc).
 // The build must write them for each module or for none.
@@ -446,9 +466,9 @@ describe('a dual package build', () => {
         });
 
         it('requires a module with a dynamic import, and calls the CommonJS module', async () => {
-            // The consumer replaces "sum" of the CommonJS module with a function that counts its calls.
-            // A dynamic import of "sum.cjs" (a require or a native import) gets the module from the require cache.
-            // A dynamic import of the ES module "sum.js" does not call the counter.
+            // Each instance of the module counts the calls of its "sum".
+            // A dynamic import of "sum.cjs" (a require or a native import) gets the instance from the require cache.
+            // A dynamic import of the ES module "sum.js" calls another instance.
             assert.deepEqual(
                 await evaluate(
                     fixture.consumer,
@@ -457,13 +477,10 @@ describe('a dual package build', () => {
                         "const path = require('node:path');",
                         "const imports = require('@fixture/dual/imports');",
                         "const sumModule = require(path.join(path.dirname(require.resolve('@fixture/dual')), 'imports', 'sum.cjs'));",
-                        'const sum = sumModule.sum;',
-                        'let calls = 0;',
-                        'sumModule.sum = (a, b) => {',
-                        '    calls += 1;',
-                        '    return sum(a, b);',
-                        '};',
-                        'imports.lazySum(1, 2).then(value => console.log(JSON.stringify({ value, calls })));',
+                        'const before = sumModule.sumCalls();',
+                        'imports.lazySum(1, 2).then(value => {',
+                        '    console.log(JSON.stringify({ value, calls: sumModule.sumCalls() - before }));',
+                        '});',
                     ].join('\n'),
                 ),
                 { value: 3, calls: 1 },
@@ -641,9 +658,10 @@ describe('a dual package build', () => {
                 moduleResolution: 'nodenext',
             });
 
-            // Delete this branch when the declarations have the extensions.
-            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, unresolvedParent])) {
-                t.todo(declarationExtensionTodo);
+            // Delete this branch when the declarations have the extensions and resolve the bare parent import.
+            const todos = knownLimitations(diagnostics, declarationLimitations);
+            if (todos.length > 0) {
+                t.todo(todos.join('; '));
                 return;
             }
             assert.equal(diagnostics, '');
@@ -657,13 +675,13 @@ describe('a dual package build', () => {
                 'cts',
             );
 
-            // Delete this branch when the declarations have the extensions.
+            // Delete this branch when the declarations have the extensions and resolve the bare parent import.
             // The CommonJS declarations (".d.cts") of the "require" condition must pass.
-            if (
-                !hasCommonJsDeclarations(files(fixture.dist))
-                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar, unresolvedParent])
-            ) {
-                t.todo(declarationExtensionTodo);
+            const todos = hasCommonJsDeclarations(files(fixture.dist))
+                ? []
+                : knownLimitations(diagnostics, declarationLimitations);
+            if (todos.length > 0) {
+                t.todo(todos.join('; '));
                 return;
             }
             assert.equal(diagnostics, '');
@@ -678,22 +696,17 @@ describe('a dual package build', () => {
                 'cts',
             );
 
-            const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
-
             // Delete this branch when a CommonJS consumer gets CommonJS declarations.
-            // TS1479 stays after a fix of the declaration extensions, which removes the other known diagnostics.
+            // TS1479 stays after a fix of the declarations, which removes the other known diagnostics.
             // The CommonJS declarations (".d.cts") of the "require" condition must pass.
-            if (
-                !hasCommonJsDeclarations(files(fixture.dist))
-                && lines.some(line => /error TS1479:/u.test(line))
-                && lines.every(
-                    line =>
-                        /error TS(?:1479|283[45]):/u.test(line)
-                        || missingExportStar.test(line)
-                        || unresolvedParent.test(line),
-                )
-            ) {
-                t.todo(commonJsDeclarationsTodo);
+            const todos = hasCommonJsDeclarations(files(fixture.dist))
+                ? []
+                : knownLimitations(diagnostics, [
+                      [/error TS1479:/u, commonJsDeclarationsTodo],
+                      ...declarationLimitations,
+                  ]);
+            if (todos.length > 0) {
+                t.todo(todos.join('; '));
                 return;
             }
             assert.equal(diagnostics, '');
@@ -761,16 +774,34 @@ describe('a dual package rebuild after a change of the source', () => {
 
         assert.equal(await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }), '');
         // The "bundler" check reads the declarations of the "import" condition.
-        // The CommonJS declarations (".d.cts") of the "require" condition must change too,
-        // and the rebuild must keep the declaration layout of the first build.
-        const commonJsDeclarations = hasCommonJsDeclarations(Object.keys(fixture.firstBuild));
-        assert.equal(hasCommonJsDeclarations(files(fixture.dist)), commonJsDeclarations);
-        if (commonJsDeclarations) {
+        // The CommonJS declarations (".d.cts") of the "require" condition must change too.
+        if (hasCommonJsDeclarations(Object.keys(fixture.firstBuild))) {
             assert.equal(
                 await typeCheck(fixture.consumer, source, { module: 'node16', moduleResolution: 'node16' }, 'cts'),
                 '',
             );
         }
+    });
+
+    it('keeps the CommonJS declarations of the first build, without the removed sub-package', () => {
+        const commonJsDeclarations = output => output.filter(file => file.endsWith('.d.cts')).sort();
+
+        assert.deepEqual(
+            commonJsDeclarations(files(fixture.dist)),
+            commonJsDeclarations(Object.keys(fixture.firstBuild)).filter(file => !file.startsWith('parent/')),
+        );
+        // Each "types" of a "require" condition in the installed package exists.
+        const directory = installedFile(fixture.consumer, '@fixture/dual', '.');
+        const missing = files(directory)
+            .filter(file => file.endsWith('package.json'))
+            .flatMap(manifest =>
+                Object.values(readJson(path.join(directory, manifest)).exports)
+                    .map(conditions => conditions.require?.types)
+                    .filter(types => types !== undefined)
+                    .map(types => path.posix.join(path.posix.dirname(manifest), types)),
+            )
+            .filter(file => !fs.existsSync(path.join(directory, file)));
+        assert.deepEqual(missing, []);
     });
 
     it('removes the files and the export of a removed sub-package', async () => {
