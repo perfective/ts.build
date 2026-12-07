@@ -79,11 +79,6 @@ Required before any major changes.
 
 * Lint the package's own JavaScript code and type-check it with TypeScript
 without introducing circular dependencies (`@perfective/eslint-config` depends on `@perfective/build`).
-* Run `npm run test:build` in CI and Publish (the `run-tests` input of `reusable-ci.yaml` and `reusable-publish.yaml`),
-and add `test:build` to the `verify-scripts` of the Claude workflows.
-* Run `npm run test:integration` in CI and Publish, and add it to the `verify-scripts` of the Claude workflows.
-It needs the `dist/` directory, and the `run-tests` step runs before `npm run dist`:
-add a step after `Build package`, or build `dist/` in the script.
 * If the Workflow Change check ever flags a change that nobody expected,
 move Dependency Review to a trigger that runs from `main` (`workflow_run`).
 The Claude and Publish PR workflows already take requests only from `issues` and `issue_comment` events,
@@ -93,7 +88,7 @@ because it has the secret and runs from `main` with the base repository's token.
 * Keep the code of the dev dependencies out of the jobs that have `id-token: write`
 (Claude, Dependency Review, Cursor Fix, and Publish PR).
 `isolated_npm` hides the OIDC request variables from the workflow npm commands,
-but `npm run lint`, `lint:build`, and `dist`, which Claude runs, still have them.
+but `npm run lint`, `lint:build`, `dist`, `test:build`, and `test:integration`, which Claude runs, still have them.
 That code can also push a verified commit as `claude[bot]` or change the execution file of the Claude action,
 so the Cursor Fix check of the commit of the run does not hold against it.
 The Claude action needs `id-token: write` for its App token, so the fix is a larger design:

@@ -10,6 +10,10 @@ on:
                 description: Run `npm run test:build` after `npm run lint:build`.
                 type: boolean
                 default: false
+            run-integration-tests:
+                description: Run `npm run test:integration` after `npm run dist`.
+                type: boolean
+                default: false
 
 # The build only reads the repository. Do not depend on the default permissions of the repository.
 permissions:
@@ -50,3 +54,7 @@ jobs:
 
             - name: Build package
               run: npm run dist
+
+            - name: Run integration tests
+              if: ${{ inputs.run-integration-tests }}
+              run: npm run test:integration

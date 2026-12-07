@@ -15,6 +15,9 @@ jobs:
         permissions:
             contents: read
         uses: ./.github/workflows/reusable-publish.yaml
+        with:
+            run-tests: true
+            run-integration-tests: true
 
     # Only this job can get an OIDC token.
     # It does not check out or install the repository, and it runs no package scripts.
