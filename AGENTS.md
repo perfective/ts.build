@@ -1304,7 +1304,7 @@ The maintainer must examine each of these changes.
   When the list is at 300 files and shows no watched file, the job reads the commits first
   and passes when their file lists are complete and none are watched,
   or when the watched paths match at the merge base and the event head.
-  If an extra compare page or a commit-file request fails, the job adds the label,
+  If an extra compare page or a commit-file request fails, or a page has no file list, the job adds the label,
   names that lookup in the summary, and fails.
   It reads at most 250 commits, and it reports how many commits remain for a manual check.
 - The job runs on each push.

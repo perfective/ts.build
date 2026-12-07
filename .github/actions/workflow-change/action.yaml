@@ -1,0 +1,23 @@
+name: Workflow Change
+description: >-
+    Labels a PR whose head changes a workflow, an action, or the agent configuration with `workflow-change`,
+    lists the changes in the step summary, and fails.
+inputs:
+    token:
+        description: The job token, to read the compare view and the commits, and to label the PR.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The PR number.
+        required: true
+    base-sha:
+        description: The base SHA of the PR event.
+        required: true
+    head-sha:
+        description: The head SHA of the PR event.
+        required: true
+runs:
+    using: node24
+    main: main.js
