@@ -651,7 +651,7 @@ The other two workflows declare it so every caller passes the same inputs.
 A step before Claude checks each name and writes one `Bash(npm run <script>)` rule,
 and it writes the same list as the verification sentence in the prompts.
 The callers in this repository pass `lint lint:build dist test:build test:integration`:
-`test:integration` needs the `dist/` of `dist`.
+`test:integration` needs the `dist/` directory that `npm run dist` writes, so `dist` comes before it.
 `webfetch-domains` is the `WebFetch` domains, separated by spaces.
 The default is `github.com`, `raw.githubusercontent.com`, `www.npmjs.com`,
 `www.typescriptlang.org`, `babeljs.io`, `gulpjs.com`, `prettier.io`, and `jestjs.io`.
@@ -940,7 +940,7 @@ Comments from anyone else are only input.
   If a request is on the issue after Claude opens a PR, Claude tells the maintainer to use the PR.
 - Claude CI uses the signed GitHub API commit tool.
   The workflows do not permit `git commit`, `git push`, `git merge`, `git rebase`, or `git pull`.
-- Claude can run `npm run lint`, `npm run lint:build`, and `npm run dist`.
+- Claude can run `npm run lint`, `npm run lint:build`, `npm run dist`, `npm run test:build`, and `npm run test:integration`.
 - Claude can run `npm ci`, `npm ci --ignore-scripts`, `npm install`, `npm install --force`, and `npm update`.
   The jobs set `npm_config_ignore_scripts`, so these commands do not run scripts.
 - If `npm ci` and `npm install` both fail, the install step reads the output of `npm install`.
