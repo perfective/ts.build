@@ -144,7 +144,7 @@ The `cursor-review-<number>` concurrency group cancels a waiting request when a 
 
 === The review request comment
 
-The text is in `reusable-cursor-review.yaml`, in the step "Post the Cursor review request once for the head".
+The text is in `requestBody` in `.github/actions/cursor-review/cursor-review.js`.
 The workflow runs from `main`, so a change to the text takes effect only after it is merged.
 
 The first line is `@build review` from December 7, 2026 (UTC), and `@cursoragent review` before that date.
@@ -374,7 +374,7 @@ jobs:
             CURSOR_REVIEW_TOKEN: ${{ secrets.CURSOR_REVIEW_TOKEN }}
 ----
 
-The request text is in `reusable-cursor-review.yaml`.
+The request text is in the `cursor-review` action, which `reusable-cursor-review.yaml` loads from its own commit.
 It is the same for each caller.
 
 Add `.github/workflows/workflow-change.yaml` the same way.
@@ -509,7 +509,7 @@ A PR that changes no watched file passes.
   An expired token gives a red check on each PR.
 * **Cursor usage.** Each PR head uses one review from the included Cursor usage.
   Drafts are reviewed too, so a draft with many pushes uses more usage.
-* **Changes to the comment text.** Change the text only in `reusable-cursor-review.yaml`, and never add `@claude`.
+* **Changes to the comment text.** Change the text only in `requestBody` in `.github/actions/cursor-review/cursor-review.js`, and never add `@claude`.
 * **Claude subprocess scrub.** Do not set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` in the Claude jobs
   (refer to "Workflows" in `AGENTS.md`).
 * **Token leak.** If the token leaks, revoke it at once.
@@ -728,6 +728,7 @@ after the round marker, waits for the maintainer or for the next head.
 * `.github/workflows/cursor-review.yaml`, `.github/workflows/reusable-cursor-review.yaml`,
   `.github/workflows/cursor-fix.yaml`, `.github/workflows/workflow-change.yaml`,
   and `.github/workflows/reusable-workflow-change.yaml`.
+* `.github/actions/cursor-review/`: the request text, the request, and the wait for the acknowledgement.
 * `.cursor/rules/pr-review.mdc`.
 * `AGENTS.md`: "Cursor Review", "Workflow Change", "Concurrency", "Reviewer signatures", and "Code Review Rules".
 * `ROADMAP.adoc`: "Automated PR review".

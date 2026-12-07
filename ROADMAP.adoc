@@ -67,7 +67,7 @@ so the comment is posted with the maintainer's fine-grained token.
 Cursor Fix has Claude fix the findings on Renovate PRs and Claude issue PRs, in at most two rounds.
 
 * After the consumers pin a version with the `@build` request,
-remove the date check from `reusable-cursor-review.yaml` and keep only `@build`.
+remove the date check from `mention` in `.github/actions/cursor-review/cursor-review.js` and keep only `@build`.
 Confirm that Grok Build still comments as `cursor[bot]` and still answers "Taking a look!".
 * Tell Cursor not to repeat a finding from a resolved thread, or a finding that the maintainer declined,
 unless the new head changes that code.

@@ -1,0 +1,29 @@
+name: Issue Queue
+description: >-
+    Adds the `claude` label to the next open sub-issue of an approved `claude-queue` parent issue,
+    and posts the queue notices on the parent.
+inputs:
+    token:
+        description: The job token, to read the issues and comment on the parent issue.
+        required: true
+    queue-token:
+        description: The maintainer's fine-grained token (`ISSUE_QUEUE_TOKEN`), to add the `claude` label.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    action:
+        description: The `issues` event action, `labeled` or `closed`.
+        required: true
+    number:
+        description: The number of the issue of the event.
+        required: true
+    sender:
+        description: The login of the event sender.
+        required: true
+    package-name:
+        description: The npm package name, for example `@perfective/build`.
+        required: true
+runs:
+    using: node24
+    main: main.js

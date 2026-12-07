@@ -1,0 +1,24 @@
+name: Cursor Review
+description: >-
+    Posts one review request for the PR head with the maintainer's token
+    (`@cursoragent review` before 2026-12-07 UTC, `@build review` from that date),
+    and fails when Cursor does not acknowledge it within 30 seconds.
+inputs:
+    token:
+        description: The job token, to read the PR comments.
+        required: true
+    review-token:
+        description: The maintainer's fine-grained token (`CURSOR_REVIEW_TOKEN`), to post the request.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The PR number.
+        required: true
+    sha:
+        description: The PR head SHA.
+        required: true
+runs:
+    using: node24
+    main: main.js
