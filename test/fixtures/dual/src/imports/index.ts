@@ -1,5 +1,5 @@
 // A side-effect import.
-import './sum';
+import './register';
 // A relative import that already has the extension.
 import { sum } from './sum.js';
 

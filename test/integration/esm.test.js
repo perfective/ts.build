@@ -22,9 +22,12 @@ import {
 // An ESM-only package, built like @perfective/eslint-config.
 describe('an ESM-only package build', () => {
     let fixture;
+    // The default consumer does not install the optional peer dependency.
+    let withPeer;
 
     before(async () => {
         fixture = await buildFixture('esm');
+        withPeer = fixture.createConsumer('consumer-with-peer', ['@fixture/peer']);
     });
 
     after(() => {
@@ -180,7 +183,6 @@ describe('an ESM-only package build', () => {
         });
 
         it('imports the root without an optional peer dependency, and a sub-path that imports it', async () => {
-            // The default consumer does not install the optional peer dependency.
             assert.deepEqual(await importModule(fixture.consumer, '@fixture/esm', 'module.name'), {
                 file: 'index.js',
                 value: '@fixture/esm',
@@ -191,8 +193,7 @@ describe('an ESM-only package build', () => {
                 /ERR_MODULE_NOT_FOUND[^\n]*Cannot find package '@fixture\/peer'/u,
             );
 
-            const consumer = fixture.createConsumer('consumer-with-peer', ['@fixture/peer']);
-            assert.deepEqual(await importModule(consumer, '@fixture/esm/beta', 'module.beta()'), {
+            assert.deepEqual(await importModule(withPeer, '@fixture/esm/beta', 'module.beta()'), {
                 file: 'config/beta/index.js',
                 value: 'beta!',
             });
@@ -248,6 +249,19 @@ describe('an ESM-only package build', () => {
             );
         });
 
+        it('type-checks a sub-path that imports an optional peer dependency', async () => {
+            const beta = [
+                "import { beta } from '@fixture/esm/beta';",
+                '',
+                'export const value: string = beta();',
+                '// @ts-expect-error The value is a string.',
+                'export const count: number = beta();',
+                '',
+            ].join('\n');
+
+            assert.equal(await typeCheck(withPeer, beta, { module: 'esnext', moduleResolution: 'bundler' }), '');
+        });
+
         it('type-checks an ES module consumer with the "nodenext" module resolution', async t => {
             const diagnostics = await typeCheck(fixture.consumer, source, {
                 module: 'nodenext',
@@ -264,33 +278,55 @@ describe('an ESM-only package build', () => {
             assert.equal(diagnostics, '');
         });
 
-        // The require of the package fails at runtime (refer to "does not resolve a require"),
-        // so the correct result is a type error.
-        it('rejects the require of the package in a CommonJS consumer with the "nodenext" module resolution', async t => {
-            const diagnostics = await typeCheck(
-                fixture.consumer,
-                source,
-                { module: 'nodenext', moduleResolution: 'nodenext' },
-                'cts',
-            );
-
-            // Delete this branch when the type check of a CommonJS consumer agrees with the runtime.
-            // Today, the declarations fail only on their imports without an extension,
-            // and after a fix of the declarations, the check passes, because "types" is the first condition.
-            if (diagnostics === '' || hasOnlyMissingExtensionErrors(diagnostics)) {
-                t.todo(
-                    'A CommonJS consumer type-checks the require of an ESM-only package, which fails at runtime (refer to ROADMAP.adoc)',
+        // The require of each entry point fails at runtime (refer to "does not resolve a require"),
+        // so the correct result is a type error. A fix can change each entry point on its own.
+        const entries = {
+            '@fixture/esm': [
+                "import { alpha, name, type AlphaConfig } from '@fixture/esm';",
+                '',
+                "export const values: [string, AlphaConfig] = [name, alpha('warn')];",
+            ],
+            '@fixture/esm/alpha': [
+                "import { alpha } from '@fixture/esm/alpha';",
+                '',
+                "export const config = alpha('error');",
+            ],
+            '@fixture/esm/beta': [
+                "import { beta } from '@fixture/esm/beta';",
+                '',
+                'export const value: string = beta();',
+            ],
+        };
+        for (const [entry, lines] of Object.entries(entries)) {
+            it(`rejects the require of "${entry}" in a CommonJS consumer with the "nodenext" module resolution`, async t => {
+                // The consumer has the optional peer dependency of "@fixture/esm/beta".
+                const diagnostics = await typeCheck(
+                    withPeer,
+                    [...lines, ''].join('\n'),
+                    { module: 'nodenext', moduleResolution: 'nodenext' },
+                    'cts',
                 );
-                return;
-            }
-            // TypeScript cannot find the types of each import, as Node.js cannot resolve the require.
-            const lines = diagnostics.split('\n').filter(line => line.trim() !== '');
-            assert.deepEqual(
-                lines.map(line => /error TS2307: Cannot find module '([^']+)'/u.exec(line)?.[1]),
-                ['@fixture/esm', '@fixture/esm/alpha'],
-                diagnostics,
-            );
-        });
+
+                // Delete this branch when the type check of a CommonJS consumer agrees with the runtime.
+                // Today, the declarations fail only on their imports without an extension,
+                // and after a fix of the declarations, the check passes, because "types" is the first condition.
+                if (diagnostics === '' || hasOnlyMissingExtensionErrors(diagnostics)) {
+                    t.todo(
+                        'A CommonJS consumer type-checks the require of an ESM-only package, which fails at runtime (refer to ROADMAP.adoc)',
+                    );
+                    return;
+                }
+                // TypeScript cannot find the types of the import, as Node.js cannot resolve the require.
+                assert.deepEqual(
+                    diagnostics
+                        .split('\n')
+                        .filter(line => line.trim() !== '')
+                        .map(line => /error TS2307: Cannot find module '([^']+)'/u.exec(line)?.[1]),
+                    [entry],
+                    diagnostics,
+                );
+            });
+        }
 
         it('type-checks a consumer that reads the sub-package manifest ("node10" ignores "exports")', async () => {
             assert.equal(

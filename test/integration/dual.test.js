@@ -38,6 +38,24 @@ const declarationExtensionTodo =
 // The "export * from './case'" of the declarations does not resolve, so "lower" is not exported.
 const missingExportStar = /error TS2305: Module '"@fixture\/dual\/text"' has no exported member 'lower'\./u;
 
+// The CommonJS declarations (".d.cts") for the "require" condition fix a known limitation (refer to ROADMAP.adoc).
+// The build must write them for each module or for none.
+function hasCommonJsDeclarations(dist) {
+    return files(dist).some(file => file.endsWith('.d.cts'));
+}
+
+// The conditions of an entry point: the current conditions,
+// or the "import" and "require" conditions with their own declarations.
+function entryConditions(base, commonJsDeclarations) {
+    if (commonJsDeclarations) {
+        return {
+            import: { types: `${base}.d.ts`, default: `${base}.js` },
+            require: { types: `${base}.d.cts`, default: `${base}.cjs` },
+        };
+    }
+    return { types: `${base}.d.ts`, import: `${base}.js`, require: `${base}.cjs` };
+}
+
 // A dual ESM and CommonJS package, built like @perfective/common.
 describe('a dual package build', () => {
     let fixture;
@@ -52,7 +70,7 @@ describe('a dual package build', () => {
 
     describe('output', () => {
         it('emits ESM, CommonJS, and declarations for each source file, without the spec files', () => {
-            assert.deepEqual(files(fixture.dist), [
+            const output = [
                 'LICENSE',
                 'README.md',
                 'docs.html',
@@ -60,6 +78,9 @@ describe('a dual package build', () => {
                 'imports/index.d.ts',
                 'imports/index.js',
                 'imports/package.json',
+                'imports/register.cjs',
+                'imports/register.d.ts',
+                'imports/register.js',
                 'imports/sum.cjs',
                 'imports/sum.d.ts',
                 'imports/sum.js',
@@ -101,19 +122,25 @@ describe('a dual package build', () => {
                 'text/index.d.ts',
                 'text/index.js',
                 'text/package.json',
-            ]);
+            ];
+            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist)
+                ? output.filter(file => file.endsWith('.d.ts')).map(file => file.replace(/\.d\.ts$/u, '.d.cts'))
+                : [];
+
+            assert.deepEqual(files(fixture.dist), [...output, ...commonJsDeclarations].sort());
         });
 
         it('adds the extension to each relative file import, and keeps the package imports', t => {
             // The correct specifiers of each module: the ESM imports,
             // and the CommonJS requires and dynamic imports (a dynamic import can stay native or become a require).
             const expected = {
-                // A side-effect import ('./sum'), an import with the extension ('./sum.js'),
+                // A side-effect import ('./register'), an import with the extension ('./sum.js'),
                 // and a dynamic import ('./sum').
                 'imports/index': [
-                    ['./sum.js', './sum.js', './sum.js'],
-                    ['./sum.cjs', './sum.cjs', './sum.cjs'],
+                    ['./register.js', './sum.js', './sum.js'],
+                    ['./register.cjs', './sum.cjs', './sum.cjs'],
                 ],
+                'imports/register': [[], []],
                 'imports/sum': [[], []],
                 'index': [
                     ['./math/sum.js', './text/greet.js', './text/index.js'],
@@ -140,8 +167,8 @@ describe('a dual package build', () => {
             // The current output of the known limitations (refer to ROADMAP.adoc).
             // Delete an entry when the build gives the correct specifiers.
             const limitations = {
-                'imports/index.js': ['./sum', './sum.js', './sum.js'],
-                'imports/index.cjs': ['./sum.cjs', './sum.cjs', './sum.js'],
+                'imports/index.js': ['./register.js', './sum', './sum.js'],
+                'imports/index.cjs': ['./register.cjs', './sum.cjs', './sum.js'],
                 'nested/index.js': ['../math.js'],
                 'nested/index.cjs': ['../math.cjs'],
                 'parent/index.js': ['..'],
@@ -239,6 +266,13 @@ describe('a dual package build', () => {
     describe('package.json', () => {
         it('exports the root and each sub-package, sorted by name', () => {
             const json = readJson(path.join(fixture.dist, 'package.json'));
+            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist);
+            const exports = Object.fromEntries(
+                ['.', './imports', './math', './nested', './parent', './text'].map(entry => [
+                    entry,
+                    entryConditions(entry === '.' ? './index' : `${entry}/index`, commonJsDeclarations),
+                ]),
+            );
 
             assert.deepEqual(json, {
                 name: '@fixture/dual',
@@ -254,36 +288,17 @@ describe('a dual package build', () => {
                 main: './index.cjs',
                 module: './index.js',
                 types: './index.d.ts',
-                exports: {
-                    '.': { types: './index.d.ts', import: './index.js', require: './index.cjs' },
-                    './imports': {
-                        types: './imports/index.d.ts',
-                        import: './imports/index.js',
-                        require: './imports/index.cjs',
-                    },
-                    './math': { types: './math/index.d.ts', import: './math/index.js', require: './math/index.cjs' },
-                    './nested': {
-                        types: './nested/index.d.ts',
-                        import: './nested/index.js',
-                        require: './nested/index.cjs',
-                    },
-                    './parent': {
-                        types: './parent/index.d.ts',
-                        import: './parent/index.js',
-                        require: './parent/index.cjs',
-                    },
-                    './text': { types: './text/index.d.ts', import: './text/index.js', require: './text/index.cjs' },
-                },
+                exports,
             });
-            assert.deepEqual(Object.keys(json.exports), ['.', './imports', './math', './nested', './parent', './text']);
-            for (const [entry, conditions] of Object.entries(json.exports)) {
-                assert.deepEqual(Object.keys(conditions), ['types', 'import', 'require'], entry);
-            }
+            // The JSON also checks the order of the entries and their conditions.
+            assert.equal(JSON.stringify(json.exports), JSON.stringify(exports));
         });
 
         it('writes a package.json for each sub-package', () => {
+            const commonJsDeclarations = hasCommonJsDeclarations(fixture.dist);
             for (const name of ['imports', 'math', 'nested', 'parent', 'text']) {
                 const json = readJson(path.join(fixture.dist, `${name}/package.json`));
+                const exports = { '.': entryConditions('./index', commonJsDeclarations) };
 
                 assert.deepEqual(json, {
                     name: `@fixture/dual/${name}`,
@@ -291,12 +306,10 @@ describe('a dual package build', () => {
                     main: './index.cjs',
                     module: './index.js',
                     types: './index.d.ts',
-                    exports: {
-                        '.': { types: './index.d.ts', import: './index.js', require: './index.cjs' },
-                    },
+                    exports,
                     sideEffects: false,
                 });
-                assert.deepEqual(Object.keys(json.exports['.']), ['types', 'import', 'require'], name);
+                assert.equal(JSON.stringify(json.exports), JSON.stringify(exports), name);
             }
         });
     });
@@ -352,13 +365,16 @@ describe('a dual package build', () => {
         });
 
         it('loads a side-effect import and an import with the ".js" extension', async () => {
-            assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual/imports', 'module.add(1, 2)'), {
+            // The side-effect import sets "globalThis.registered".
+            const expression = '[module.add(1, 2), globalThis.registered]';
+
+            assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual/imports', expression), {
                 file: 'imports/index.js',
-                value: 3,
+                value: [3, true],
             });
-            assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/imports', 'module.add(1, 2)'), {
+            assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual/imports', expression), {
                 file: 'imports/index.cjs',
-                value: 3,
+                value: [3, true],
             });
         });
 
@@ -366,12 +382,12 @@ describe('a dual package build', () => {
             const loaded = await requiredFiles(fixture.consumer, '@fixture/dual/imports');
 
             // Delete this branch when the CommonJS build changes "./sum.js" to "./sum.cjs".
-            // Node.js loads the ES module with require(esm), so a process has two instances of "sum".
-            if (isDeepStrictEqual(loaded, ['imports/index.cjs', 'imports/sum.cjs', 'imports/sum.js'])) {
+            // Node.js loads the ES module with require(esm) instead of the CommonJS module.
+            if (isDeepStrictEqual(loaded, ['imports/index.cjs', 'imports/register.cjs', 'imports/sum.js'])) {
                 t.todo(extendedRequireTodo);
                 return;
             }
-            assert.deepEqual(loaded, ['imports/index.cjs', 'imports/sum.cjs']);
+            assert.deepEqual(loaded, ['imports/index.cjs', 'imports/register.cjs', 'imports/sum.cjs']);
         });
 
         it('shares one instance of each module between the entry points', async () => {
@@ -668,7 +684,8 @@ describe('a dual package rebuild after a change of the source', () => {
 
     before(async () => {
         fixture = await buildFixture('dual', {
-            changes: { 'src/index.ts': content => content.replace('answer: number = 42', 'answer: number = 43') },
+            // A change of the value and of its public type.
+            changes: { 'src/index.ts': content => content.replace('answer: number = 42', "answer: string = '43'") },
             removals: ['src/parent'],
         });
     });
@@ -680,12 +697,25 @@ describe('a dual package rebuild after a change of the source', () => {
     it('builds the changed value', async () => {
         assert.deepEqual(await importModule(fixture.consumer, '@fixture/dual', 'module.answer'), {
             file: 'index.js',
-            value: 43,
+            value: '43',
         });
         assert.deepEqual(await requireModule(fixture.consumer, '@fixture/dual', 'module.answer'), {
             file: 'index.cjs',
-            value: 43,
+            value: '43',
         });
+    });
+
+    it('builds the changed declarations', async () => {
+        const source = [
+            "import { answer } from '@fixture/dual';",
+            '',
+            'export const value: string = answer;',
+            '// @ts-expect-error The answer is a string.',
+            'export const count: number = answer;',
+            '',
+        ].join('\n');
+
+        assert.equal(await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }), '');
     });
 
     it('removes the files and the export of a removed sub-package', async () => {

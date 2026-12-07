@@ -209,7 +209,7 @@ and "requires a module with a dynamic import" checks the CommonJS call.
 * `babelPluginRequireExtension` keeps a relative specifier that already has an extension,
 so `import { x } from './x.js'` becomes `require('./x.js')` in the CommonJS output,
 and Node.js loads the ES module `x.js` with `require(esm)`.
-Then a CommonJS process has two instances of the module (`x.cjs` and `x.js`).
+When another module requires `x.cjs`, a CommonJS process has two instances of the module (`x.cjs` and `x.js`).
 This becomes the common case when the imports of `ts.common` get the `.js` extensions.
 The `dual` integration fixture has `todo` tests for it.
 * The `exports` of an ESM-only package list the `types` condition first, outside the `import` condition.

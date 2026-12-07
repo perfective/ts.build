@@ -1412,7 +1412,8 @@ Each test file runs in its own process, so a test can change the working directo
       the `package.json` files, `import` and `require` of each entry point in a consumer project,
       the files that a `require` loads, and a `tsc` check of an ES module and a CommonJS consumer.
       Each fixture builds two times in the same directory, and the tests check the second build.
-      Another build changes the source before the second build, and checks the changed output.
+      Another build changes a value and its type before the second build,
+      and checks the changed output and declarations.
     - The consumer project installs the package that `npm pack` creates from `dist/`,
       outside the build tree of the fixture, with only the fixture packages that it declares in `dependencies`.
       A test that needs an optional peer dependency creates another consumer with it.

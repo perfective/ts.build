@@ -47,13 +47,21 @@ describe('a package build with an error', () => {
                 ),
         });
 
+        // Each compile step reports the missing config, and the build reports no other diagnostic.
+        const diagnostics = [...result.log.matchAll(/error (TS\d+: [^\n]*)/gu)].map(match => match[1]);
+        assert.notEqual(diagnostics.length, 0, result.log);
+        assert.deepEqual(
+            diagnostics.filter(
+                diagnostic => diagnostic !== "TS6053: File '@perfective/build/tsconfig.missing.json' not found.",
+            ),
+            [],
+            result.log,
+        );
         // Delete this branch when the build fails on an error in the TypeScript config.
-        if (result.code === 0 && /TS6053/u.test(result.log)) {
+        if (result.code === 0) {
             t.todo(configErrorTodo);
             return;
         }
-        assert.notEqual(result.code, 0);
-        assert.match(result.log, /TS6053/u);
         assert.equal(result.dist, null);
     });
 });
