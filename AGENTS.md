@@ -267,8 +267,9 @@ Release steps:
       Only a 404 for the `vX.Y.x` branch means that the branch does not exist: any other comparison error stops the job.
     - The tag version must be the same as the version in `package.json`.
       The version must have a changelog section.
-    - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, and `npm run dist`.
-      This caller leaves `run-tests` unset, so the job does not run tests.
+    - The `build` job runs `npm ci --ignore-scripts`, `npm run lint:build`, `npm run test:build`,
+      `npm run dist`, and `npm run test:integration`.
+      This caller sets `run-tests` and `run-integration-tests` to `true`.
       It uploads `dist/` as an artifact in the same run, and the `npm` job downloads it.
       The artifact is kept for 30 days, the longest wait for an environment approval.
       It has no `id-token` permission, because the build runs the code of the dev dependencies.
@@ -574,7 +575,8 @@ and the few writes that its task needs:
 It calls [reusable-ci.yaml](.github/workflows/reusable-ci.yaml).
 It sets `permissions: contents: read`.
 The checks are `build / Build (22.x)`, `build / Build (24.x)`, and `build / Build (26.x)`.
-It runs `npm ci`, `npm run lint:build`, and `npm run dist` on Node.js `22.x`, `24.x`, and `26.x`.
+It runs `npm ci`, `npm run lint:build`, `npm run test:build`, `npm run dist`, and `npm run test:integration`
+on Node.js `22.x`, `24.x`, and `26.x`.
 
 ### Reusable workflows
 
@@ -589,12 +591,14 @@ Cursor Fix finds Dependency Review runs by the caller file name `dependency-revi
 `perfective/eslint-config` calls these files.
 No other repository outside this one does.
 
-| File                                                               | Input           | Type    | Default                  |
-| ------------------------------------------------------------------ | --------------- | ------- | ------------------------ |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions` | string  | `["22.x","24.x","26.x"]` |
-| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`     | boolean | `false`                  |
-| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`     | boolean | `false`                  |
-| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`  | string  | the file default         |
+| File                                                               | Input                   | Type    | Default                  |
+| ------------------------------------------------------------------ | ----------------------- | ------- | ------------------------ |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `node-versions`         | string  | `["22.x","24.x","26.x"]` |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-tests`             | boolean | `false`                  |
+| [`reusable-ci.yaml`](.github/workflows/reusable-ci.yaml)           | `run-integration-tests` | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-tests`             | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `run-integration-tests` | boolean | `false`                  |
+| [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml) | `node-version`          | string  | the file default         |
 
 [`reusable-cursor-review.yaml`](.github/workflows/reusable-cursor-review.yaml)
 and [`reusable-workflow-change.yaml`](.github/workflows/reusable-workflow-change.yaml) have no inputs.
@@ -606,8 +610,10 @@ The caller passes the secret by name.
 `node-versions` is a JSON array.
 The matrix reads it with `fromJSON`.
 When `run-tests` is `true`, that job runs `npm run test:build` after `npm run lint:build`.
-This repository leaves the CI inputs at their defaults,
-so the matrix stays Node.js `22.x`, `24.x`, and `26.x`, and CI does not run tests.
+When `run-integration-tests` is `true`, it runs `npm run test:integration` after `npm run dist`,
+because the integration tests build the fixtures with `dist/`.
+This repository sets both test inputs to `true` and leaves `node-versions` at its default,
+so CI runs the unit and integration tests on Node.js `22.x`, `24.x`, and `26.x`.
 
 [`reusable-claude.yaml`](.github/workflows/reusable-claude.yaml),
 [`reusable-dependency-review.yaml`](.github/workflows/reusable-dependency-review.yaml),
@@ -644,6 +650,8 @@ The other two workflows declare it so every caller passes the same inputs.
 `verify-scripts` is the npm scripts Claude can run, separated by spaces.
 A step before Claude checks each name and writes one `Bash(npm run <script>)` rule,
 and it writes the same list as the verification sentence in the prompts.
+The callers in this repository pass `lint lint:build dist test:build test:integration`:
+`test:integration` needs the `dist/` directory that `npm run dist` writes, so `dist` comes before it.
 `webfetch-domains` is the `WebFetch` domains, separated by spaces.
 The default is `github.com`, `raw.githubusercontent.com`, `www.npmjs.com`,
 `www.typescriptlang.org`, `babeljs.io`, `gulpjs.com`, `prettier.io`, and `jestjs.io`.
@@ -685,10 +693,13 @@ The Cursor Fix `route` job keeps `cursor-fix-route-<number>`.
 `node-version` is the Node.js version of `build`.
 Renovate updates the `node-version` input default in `reusable-*.yaml`.
 When `run-tests` is `true`, `build` runs `npm run test:build` after `npm run lint:build`.
-This repository leaves both inputs at their defaults,
+When `run-integration-tests` is `true`, `build` runs `npm run test:integration` after `npm run dist`,
+before it uploads `dist/`.
+The integration tests build the fixtures in temporary directories, so they do not change `dist/`.
+This repository sets both test inputs to `true` and leaves `node-version` at its default,
 so Publish builds with the `node-version` default
 in [`reusable-publish.yaml`](.github/workflows/reusable-publish.yaml)
-and does not run tests.
+and does not publish a package that fails a test.
 The workflow outputs are the outputs of `verify`:
 `sha`, `name`, `version`, `branch`, `major`, and `minor`.
 `verify` reads `vars.RELEASE_SIGNING_KEYS` and `vars.RELEASE_SIGNING_GPG_KEYS`.
@@ -929,7 +940,7 @@ Comments from anyone else are only input.
   If a request is on the issue after Claude opens a PR, Claude tells the maintainer to use the PR.
 - Claude CI uses the signed GitHub API commit tool.
   The workflows do not permit `git commit`, `git push`, `git merge`, `git rebase`, or `git pull`.
-- Claude can run `npm run lint`, `npm run lint:build`, and `npm run dist`.
+- Claude can run `npm run lint`, `npm run lint:build`, `npm run dist`, `npm run test:build`, and `npm run test:integration`.
 - Claude can run `npm ci`, `npm ci --ignore-scripts`, `npm install`, `npm install --force`, and `npm update`.
   The jobs set `npm_config_ignore_scripts`, so these commands do not run scripts.
 - If `npm ci` and `npm install` both fail, the install step reads the output of `npm install`.

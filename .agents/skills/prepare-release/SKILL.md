@@ -135,6 +135,8 @@ Run these commands:
 npm run lint
 npm run lint:build
 npm run dist
+npm run test:build
+npm run test:integration
 ```
 
 All commands must pass.
