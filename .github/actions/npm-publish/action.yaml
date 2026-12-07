@@ -1,0 +1,40 @@
+name: npm Publish
+description: >-
+    Publishes the built package with npm trusted publishing and the dist-tag that its version and branch select,
+    waits until the registry shows it, and writes the deprecation commands to the step summary.
+    It first waits for a pending publish of an earlier run.
+inputs:
+    token:
+        description: The job token, to read, download, and delete the pending publish records.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    name:
+        description: The package name.
+        required: true
+    version:
+        description: The version.
+        required: true
+    branch:
+        description: The branch of the release commit, `main` or `vX.Y.x`.
+        required: true
+    major:
+        description: The major version.
+        required: true
+    minor:
+        description: The minor version.
+        required: true
+    attempt:
+        description: The run attempt.
+        required: true
+    package-directory:
+        description: The directory of the built package.
+        required: true
+    pending-file:
+        description: >-
+            The file of the pending publish record. A later step uploads it as the `npm-publish-pending` artifact.
+        required: true
+runs:
+    using: node24
+    main: main.js

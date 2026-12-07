@@ -207,4 +207,38 @@ describe('createGitHub', () => {
         await assert.rejects(github.graphql('query', { n: 1 }), { message: 'GraphQL: one; two' });
         assert.deepEqual(await github.graphql('query', {}), { a: 1 });
     });
+
+    it('reads a file as raw text through the contents API, also above 1 MB', async () => {
+        const large = `= Changelog\n\n${'x'.repeat(2 * 1024 * 1024)}\n`;
+        const { fetch, requests } = fakeFetch([
+            { body: '{"name":"x"}\n' },
+            { body: large },
+            { status: 404, body: '{"message":"Not Found"}' },
+        ]);
+        const github = createGitHub({ token: 't', fetch });
+
+        assert.equal(await github.file('o/r', 'package.json', 'refs/tags/v1'), '{"name":"x"}\n');
+        assert.equal(requests[0].url, 'https://api.github.com/repos/o/r/contents/package.json?ref=refs%2Ftags%2Fv1');
+        assert.deepEqual(requests[0].init.headers, {
+            'accept': 'application/vnd.github.raw',
+            'authorization': 'Bearer t',
+            'user-agent': 'perfective-ts-build-actions',
+            'x-github-api-version': '2022-11-28',
+        });
+        assert.equal(await github.file('o/r', 'CHANGELOG.adoc', 'abc'), large);
+        await assert.rejects(github.file('o/r', 'missing.json', 'abc'), {
+            name: 'GitHubError',
+            status: 404,
+        });
+    });
+
+    it('downloads a binary response', async () => {
+        const { fetch, requests } = fakeFetch([{ body: 'PK\u0003\u0004' }, { status: 410 }]);
+        const github = createGitHub({ token: 't', fetch });
+
+        assert.deepEqual(await github.download('/repos/o/r/actions/artifacts/1/zip'), Buffer.from('PK\u0003\u0004'));
+        assert.equal(requests[0].url, 'https://api.github.com/repos/o/r/actions/artifacts/1/zip');
+        assert.equal(/** @type {any} */ (requests[0].init.headers).authorization, 'Bearer t');
+        await assert.rejects(github.download('/gone'), { message: 'GET /gone failed with HTTP 410' });
+    });
 });

@@ -67,13 +67,13 @@ describe('createIo', () => {
         assert.deepEqual(io.outputs, { one: 'value', two: 'line 1\nline 2' });
     });
 
-    it('ends each summary part with a new line', () => {
+    it('ends each summary part with a new line, as echo does', () => {
         const io = fakeIo();
 
         io.summary('# Title');
         io.summary('text\n');
 
-        assert.equal(io.summaryText, '# Title\ntext\n');
+        assert.equal(io.summaryText, '# Title\ntext\n\n');
     });
 
     it('fails when the runner did not set the file', () => {

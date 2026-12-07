@@ -279,7 +279,7 @@ export async function workflowChange(io, { client }) {
     if (lookupError !== null) {
         head.push(`Could not read \`${lookupError}\`.`, 'The full diff could not be verified.', '');
     }
-    io.summary(`${head.join('\n')}\n`);
+    io.summary(head.join('\n'));
 
     // The cap path above already read the commits when the compare list showed no watched file.
     if (!scanned) {
@@ -337,7 +337,7 @@ export async function workflowChange(io, { client }) {
     if (lookupError !== null) {
         commits.push('', `Could not read \`${lookupError}\`.`, 'The full diff could not be verified.');
     }
-    io.summary(`${commits.join('\n')}\n`);
+    io.summary(commits.join('\n'));
 
     if (lookupError !== null) {
         throw new Error(

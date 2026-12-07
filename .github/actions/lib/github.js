@@ -174,6 +174,48 @@ export function createGitHub({ token, fetch = globalThis.fetch, apiUrl = 'https:
             return listItems(path, await this.pages(path));
         },
         /**
+         * Reads a file of a repository at a ref, through the contents API.
+         * The raw media type has no 1 MB limit: the JSON answer only has the Base64 content up to 1 MB.
+         * @param {string} repository
+         * @param {string} path
+         * @param {string} ref
+         * @returns {Promise<string>}
+         */
+        async file(repository, path, ref) {
+            const filePath = `/repos/${repository}/contents/${path}?ref=${encodeURIComponent(ref)}`;
+            const response = await fetch(`${apiUrl}${filePath}`, {
+                headers: {
+                    'accept': 'application/vnd.github.raw',
+                    'authorization': `Bearer ${token}`,
+                    'user-agent': 'perfective-ts-build-actions',
+                    'x-github-api-version': '2022-11-28',
+                },
+            });
+            if (!response.ok) {
+                throw new GitHubError('GET', filePath, response.status, detail(await errorBody(response)));
+            }
+            return response.text();
+        },
+        /**
+         * Downloads a binary response, for example an artifact archive.
+         * A redirect to another host drops the authorization header.
+         * @param {string} path
+         * @returns {Promise<Buffer>}
+         */
+        async download(path) {
+            const response = await fetch(`${apiUrl}${path}`, {
+                headers: {
+                    'authorization': `Bearer ${token}`,
+                    'user-agent': 'perfective-ts-build-actions',
+                    'x-github-api-version': '2022-11-28',
+                },
+            });
+            if (!response.ok) {
+                throw new GitHubError('GET', path, response.status, '');
+            }
+            return Buffer.from(await response.arrayBuffer());
+        },
+        /**
          * @param {string} query
          * @param {Record<string, unknown>} variables
          * @returns {Promise<any>} The `data` of the response.

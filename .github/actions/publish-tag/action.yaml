@@ -1,0 +1,42 @@
+name: Publish Tag
+description: >-
+    Checks that a release tag is a signed annotated `vX.Y.Z` tag with a pinned key,
+    that it points to the commit of the run on `main` or on its `vX.Y.x` branch,
+    and that `package.json` and `CHANGELOG.adoc` at that commit match the version.
+inputs:
+    token:
+        description: The job token, to read the tag, the branches, and the files.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    tag:
+        description: The tag name.
+        required: true
+    commit:
+        description: The commit of the tag push. A rerun keeps it, also when the tag ref moves.
+        required: true
+    signing-keys:
+        description: One key on each line, `SHA256:...` for an SSH key, or the fingerprint of a GPG key.
+        required: false
+        default: ''
+    gpg-keys:
+        description: The armored public keys of the GPG keys in `signing-keys`.
+        required: false
+        default: ''
+outputs:
+    sha:
+        description: The commit of the tag.
+    name:
+        description: The package name.
+    version:
+        description: The version, without `v`.
+    branch:
+        description: The branch of the commit, `main` or `vX.Y.x`.
+    major:
+        description: The major version.
+    minor:
+        description: The minor version.
+runs:
+    using: node24
+    main: main.js

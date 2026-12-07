@@ -102,6 +102,13 @@ export function fakeGitHub(routes) {
         put: (path, payload) => answer('PUT', path, payload),
         /** @type {(path: string) => Promise<any>} */
         delete: path => answer('DELETE', path),
+        /** A file route is the raw text of the file. */
+        /** @type {(repository: string, path: string, ref: string) => Promise<string>} */
+        file: (repository, path, ref) =>
+            answer('GET', `/repos/${repository}/contents/${path}?ref=${encodeURIComponent(ref)}`),
+        /** A download route is a Buffer. */
+        /** @type {(path: string) => Promise<Buffer>} */
+        download: path => answer('DOWNLOAD', path),
         /** A paginated route is a list of pages. */
         /** @type {(path: string) => Promise<any[]>} */
         pages: path => answer('PAGES', path),

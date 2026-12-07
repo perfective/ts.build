@@ -90,9 +90,12 @@ export function createIo({
             const delimiter = `ghadelimiter_${randomUUID()}`;
             appendTo('GITHUB_OUTPUT', `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
         },
-        /** @type {(markdown: string) => void} */
+        /**
+         * Appends the text and a new line to the step summary, as `echo` does.
+         * @type {(markdown: string) => void}
+         */
         summary(markdown) {
-            appendTo('GITHUB_STEP_SUMMARY', markdown.endsWith('\n') ? markdown : `${markdown}\n`);
+            appendTo('GITHUB_STEP_SUMMARY', `${markdown}\n`);
         },
     };
 }

@@ -47,173 +47,27 @@ jobs:
             minor: ${{ steps.tag.outputs.minor }}
 
         steps:
+            # `$/` loads the action from the repository and commit of this file, not from the caller,
+            # and it needs no checkout. The action is in `.github/actions/publish-tag/`.
             # The tag is checked through the GitHub API:
             # `actions/checkout` does not keep the annotated tag object, and GitHub verifies the signature.
+            # GitHub verifies a signature from the key of any user, so the signer key must also be pinned:
+            # the action verifies the signature with `ssh-keygen` or `gpg` and reads the key that verified it.
+            # The tag must point to the commit of the run, on `main` or on its `vX.Y.x` branch,
+            # and `package.json` and the `== vX.Y.Z` section of `CHANGELOG.adoc` at that commit must match it.
             - name: Check the tag
               id: tag
-              working-directory: ${{ runner.temp }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
-                  TAG: ${{ github.ref_name }}
+              uses: $/.github/actions/publish-tag
+              with:
+                  token: ${{ github.token }}
+                  repository: ${{ github.repository }}
+                  tag: ${{ github.ref_name }}
                   # The commit of the tag push. A rerun keeps it, also when the tag ref moves.
-                  COMMIT: ${{ github.sha }}
+                  commit: ${{ github.sha }}
                   # One key on each line: `SHA256:...` for an SSH key, or the fingerprint of a GPG key.
-                  SIGNING_KEYS: ${{ vars.RELEASE_SIGNING_KEYS }}
+                  signing-keys: ${{ vars.RELEASE_SIGNING_KEYS }}
                   # The armored public keys of the GPG keys in RELEASE_SIGNING_KEYS.
-                  GPG_KEYS: ${{ vars.RELEASE_SIGNING_GPG_KEYS }}
-              run: |
-                  set -euo pipefail
-                  if [[ ! "${TAG}" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-                      echo "::error::${TAG} is not a vX.Y.Z or vX.Y.Z-<prerelease> tag."
-                      exit 1
-                  fi
-                  major="${BASH_REMATCH[1]}"
-                  minor="${BASH_REMATCH[2]}"
-                  backport="v${major}.${minor}.x"
-                  version="${TAG#v}"
-
-                  ref="$(gh api "repos/${REPO}/git/ref/tags/${TAG}")"
-                  if [ "$(jq -r '.object.type' <<<"${ref}")" != "tag" ]; then
-                      echo "::error::${TAG} is a lightweight tag. Push a signed annotated tag: git tag -s ${TAG}."
-                      exit 1
-                  fi
-                  tag="$(gh api "repos/${REPO}/git/tags/$(jq -r '.object.sha' <<<"${ref}")")"
-                  if [ "$(jq -r '.verification.verified' <<<"${tag}")" != "true" ]; then
-                      echo "::error::GitHub does not verify the signature of ${TAG}:" \
-                          "$(jq -r '.verification.reason' <<<"${tag}")."
-                      exit 1
-                  fi
-                  # GitHub verifies a signature from the key of any user, so the signer key must also be pinned.
-                  # Each check verifies the signature itself and reads the key that verified it.
-                  # The issuer fingerprint in a GPG signature is only a hint: an unhashed one is not signed.
-                  if [ -z "${SIGNING_KEYS//[[:space:]]/}" ]; then
-                      echo "::error::The RELEASE_SIGNING_KEYS repository variable is empty."
-                      exit 1
-                  fi
-                  jq -r '.verification.signature' <<<"${tag}" > tag.sig
-                  jq -j '.verification.payload' <<<"${tag}" > tag.payload
-                  key=
-                  primary=
-                  case "$(head -n 1 tag.sig)" in
-                      '-----BEGIN SSH SIGNATURE-----')
-                          key="$(ssh-keygen -Y check-novalidate -n git -s tag.sig < tag.payload 2>/dev/null \
-                              | sed -n 's/^Good "git" signature with .* key \(SHA256:[^ ]*\)$/\1/p' || true)"
-                          ;;
-                      '-----BEGIN PGP SIGNATURE-----')
-                          if [ -z "${GPG_KEYS//[[:space:]]/}" ]; then
-                              echo "::error::${TAG} has a GPG signature, and RELEASE_SIGNING_GPG_KEYS is empty."
-                              exit 1
-                          fi
-                          GNUPGHOME="$(mktemp -d)"
-                          export GNUPGHOME
-                          gpg --batch --quiet --import <<<"${GPG_KEYS}" 2>/dev/null || true
-                          # gpg must succeed with GOODSIG and VALIDSIG, and without a revoked, expired, or bad status.
-                          # VALIDSIG <signing key fingerprint> ... <primary key fingerprint>
-                          validsig=
-                          if status="$(gpg --batch --trust-model always --status-fd 1 \
-                              --verify tag.sig tag.payload 2>/dev/null)" \
-                              && grep -q '^\[GNUPG:\] GOODSIG ' <<<"${status}" \
-                              && ! grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' \
-                                  <<<"${status}"; then
-                              validsig="$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3, $12; exit }' <<<"${status}")"
-                          fi
-                          read -r key primary <<<"${validsig}" || true
-                          key="${key^^}"
-                          primary="${primary^^}"
-                          ;;
-                  esac
-                  if [ -z "${key}" ]; then
-                      echo "::error::The signature of ${TAG} does not verify with a pinned key."
-                      exit 1
-                  fi
-                  pinned() {
-                      [ -n "$1" ] && tr -d ' \t\r' <<<"${SIGNING_KEYS}" | grep -Fxq -- "$1"
-                  }
-                  if ! pinned "${key}" && ! pinned "${primary}"; then
-                      echo "::error::${TAG} is signed with ${key}, which is not in RELEASE_SIGNING_KEYS."
-                      exit 1
-                  fi
-                  if [ "$(jq -r '.object.type' <<<"${tag}")" != "commit" ]; then
-                      echo "::error::${TAG} does not point to a commit."
-                      exit 1
-                  fi
-                  sha="$(jq -r '.object.sha' <<<"${tag}")"
-                  # The signature covers the tag object, so its name and its commit must be the ones that started this run.
-                  if [ "$(jq -r '.tag' <<<"${tag}")" != "${TAG}" ]; then
-                      echo "::error::The tag object of ${TAG} has the name $(jq -r '.tag' <<<"${tag}")."
-                      exit 1
-                  fi
-                  if [ "${sha}" != "${COMMIT}" ]; then
-                      echo "::error::${TAG} points to ${sha}, and this run started for ${COMMIT}."
-                      exit 1
-                  fi
-
-                  # Publish only commits that are on `main` or on the backport branch of this version.
-                  # The `npm` job selects the dist-tag from the branch and the dist-tags on npm.
-                  # Only a 404 of the backport branch means that the branch does not exist.
-                  # Any other error stops the job.
-                  # Thus, a failed `main` comparison cannot classify a commit on `main` as a backport.
-                  on_branch=
-                  for branch in main "${backport}"; do
-                      if ! status="$(gh api "repos/${REPO}/compare/${branch}...${sha}" --jq '.status' \
-                          2>compare.err)"; then
-                          if [ "${branch}" != main ] && grep -q '(HTTP 404)' compare.err; then
-                              break
-                          fi
-                          echo "::error::GitHub cannot compare ${branch} with ${sha}: $(cat compare.err)"
-                          exit 1
-                      fi
-                      if [ "${status}" = "identical" ] || [ "${status}" = "behind" ]; then
-                          on_branch="${branch}"
-                          break
-                      fi
-                  done
-                  if [ -z "${on_branch}" ]; then
-                      echo "::error::${TAG} points to ${sha}, which is not on main or ${backport}."
-                      exit 1
-                  fi
-
-                  package="$(gh api "repos/${REPO}/contents/package.json?ref=${sha}" \
-                      -H 'Accept: application/vnd.github.raw')"
-                  name="$(jq -r '.name' <<<"${package}")"
-                  if [ "$(jq -r '.version' <<<"${package}")" != "${version}" ]; then
-                      echo "::error::package.json has version $(jq -r '.version' <<<"${package}"), not ${version}."
-                      exit 1
-                  fi
-
-                  {
-                      echo "sha=${sha}"
-                      echo "name=${name}"
-                      echo "version=${version}"
-                      echo "branch=${on_branch}"
-                      echo "major=${major}"
-                      echo "minor=${minor}"
-                  } >> "${GITHUB_OUTPUT}"
-
-            # Fails before publishing when the changelog has no section for this version.
-            - name: Check the CHANGELOG.adoc section
-              working-directory: ${{ runner.temp }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
-                  SHA: ${{ steps.tag.outputs.sha }}
-                  VERSION: ${{ steps.tag.outputs.version }}
-              run: |
-                  set -euo pipefail
-                  gh api "repos/${REPO}/contents/CHANGELOG.adoc?ref=${SHA}" \
-                      -H 'Accept: application/vnd.github.raw' > CHANGELOG.adoc
-                  # The `== vX.Y.Z` section, without leading blank lines.
-                  # `sed` drops the leading blank lines; `$(...)` drops the trailing ones.
-                  notes="$(awk -v heading="== v${VERSION}" '
-                      $0 == heading { found = 1; next }
-                      found && /^== / { exit }
-                      found' CHANGELOG.adoc \
-                      | sed -e '/./,$!d')"
-                  if [ -z "${notes}" ]; then
-                      echo "::error::CHANGELOG.adoc has no == v${VERSION} section."
-                      exit 1
-                  fi
+                  gpg-keys: ${{ vars.RELEASE_SIGNING_GPG_KEYS }}
 
     # The build runs the code of the dev dependencies, so it has no `id-token` permission.
     build:

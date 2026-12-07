@@ -305,13 +305,16 @@ Release steps:
       for up to 40 minutes.
       npm can accept a publish and show it only after its publish-time scan,
       and the next publish must select its dist-tag from the state after this one.
-      The job writes the pending record as soon as `npm publish` returns.
+      The job writes the pending record before `npm publish` starts,
+      so a cancellation during the publish, when npm may already have accepted the version, still leaves it.
+      A cancellation after the write and before npm starts also leaves it, for a version that npm never got.
       A 4xx rejection removes it
       (`E401`, `ENEEDAUTH`, `E404`, `E403`, `E400`, and `E422`),
       except `E403` for "cannot publish over the previously published versions",
       which means npm already has the version.
       A lost response keeps the record
       (`ETIMEDOUT`, `ECONNRESET`, `EAI_AGAIN`, and `E5xx`).
+      So does npm that cannot start: the step exits 127 or 126, as bash did.
       The upload uses `if: always()`, so a cancellation still uploads the record.
       The record is removed when the registry shows the version and its dist-tag.
       When a lost response kept a record that starts a new line,
@@ -333,13 +336,18 @@ Release steps:
       is polled until the 40-minute deadline, and the error names the last tag value.
       A record of this version is waited on, and this job does not publish that version again.
       When npm rejects the version after its scan, or a record stays
-      (the dist-tag does not point at the recorded version, or the delete failed),
+      (the dist-tag does not point at the recorded version, the delete failed,
+      or the job was cancelled before npm started),
       each later publish fails for up to 5 days.
       The error names the artifact id and the workflow run id.
       Find the record:
       `gh api 'repos/perfective/ts.build/actions/artifacts?name=npm-publish-pending'`
-      Delete it:
+      Confirm that npm does not list the recorded version at its dist-tag
+      (`npm view <package> dist-tags --json` and `npm view <package> versions --json`),
+      and that the publish of that run did not start or failed.
+      Then delete the record:
       `gh api --method DELETE repos/perfective/ts.build/actions/artifacts/<id>`
+      To publish a version that npm never got, rerun the publish after the delete.
     - A rerun of the job first waits up to 5 minutes for an earlier attempt's publish to appear.
       If that wait ends and the registry read fails, the job stops.
       It does not publish from the registry data taken before the wait.
