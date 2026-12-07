@@ -48,7 +48,7 @@ describe('a package build with an error', () => {
         });
 
         // Each compile step reports the missing config, and the build reports no other diagnostic.
-        const diagnostics = [...result.log.matchAll(/error (TS\d+: [^\n]*)/gu)].map(match => match[1]);
+        const diagnostics = [...result.log.matchAll(/error (TS\d+: [^\r\n]*)/gu)].map(match => match[1]);
         assert.notEqual(diagnostics.length, 0, result.log);
         assert.deepEqual(
             diagnostics.filter(

@@ -259,7 +259,13 @@ describe('an ESM-only package build', () => {
                 '',
             ].join('\n');
 
-            assert.equal(await typeCheck(withPeer, beta, { module: 'esnext', moduleResolution: 'bundler' }), '');
+            for (const compilerOptions of [
+                { module: 'esnext', moduleResolution: 'bundler' },
+                // The declarations of this entry point have no relative imports, so "nodenext" passes.
+                { module: 'nodenext', moduleResolution: 'nodenext' },
+            ]) {
+                assert.equal(await typeCheck(withPeer, beta, compilerOptions), '', compilerOptions.moduleResolution);
+            }
         });
 
         it('type-checks an ES module consumer with the "nodenext" module resolution', async t => {

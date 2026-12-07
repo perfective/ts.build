@@ -440,14 +440,30 @@ describe('a dual package build', () => {
             assert.deepEqual(esm, { value: { file: 'imports/index.js', value: 3 } });
         });
 
-        it('requires a module with a dynamic import', async () => {
-            assert.equal(
-                await evaluate(
-                    fixture.consumer,
-                    'commonjs',
-                    "require('@fixture/dual/imports').lazySum(1, 2).then(value => console.log(JSON.stringify(value)));",
-                ),
-                3,
+        it('requires a module with a dynamic import, and loads only the CommonJS module', async () => {
+            // The files of the package that the dynamic import loads after the static requires.
+            const { value, loaded } = await evaluate(
+                fixture.consumer,
+                'commonjs',
+                [
+                    "const path = require('node:path');",
+                    "const imports = require('@fixture/dual/imports');",
+                    "const directory = path.dirname(require.resolve('@fixture/dual'));",
+                    'const before = Object.keys(require.cache);',
+                    'imports.lazySum(1, 2).then(value => {',
+                    '    const loaded = Object.keys(require.cache)',
+                    '        .filter(file => !before.includes(file))',
+                    "        .map(file => path.relative(directory, file).split(path.sep).join('/'));",
+                    '    console.log(JSON.stringify({ value, loaded }));',
+                    '});',
+                ].join('\n'),
+            );
+
+            assert.equal(value, 3);
+            // The dynamic import loads "sum.cjs", unless a static require has already loaded it.
+            assert.deepEqual(
+                loaded.filter(file => file !== 'imports/sum.cjs'),
+                [],
             );
         });
 
@@ -625,7 +641,11 @@ describe('a dual package build', () => {
             );
 
             // Delete this branch when the declarations have the extensions.
-            if (hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])) {
+            // The CommonJS declarations (".d.cts") of the "require" condition must pass.
+            if (
+                !hasCommonJsDeclarations(fixture.dist)
+                && hasOnlyMissingExtensionErrors(diagnostics, [missingExportStar])
+            ) {
                 t.todo(declarationExtensionTodo);
                 return;
             }
@@ -645,8 +665,10 @@ describe('a dual package build', () => {
 
             // Delete this branch when a CommonJS consumer gets CommonJS declarations.
             // TS1479 stays after a fix of the declaration extensions, which removes the other known diagnostics.
+            // The CommonJS declarations (".d.cts") of the "require" condition must pass.
             if (
-                lines.some(line => /error TS1479:/u.test(line))
+                !hasCommonJsDeclarations(fixture.dist)
+                && lines.some(line => /error TS1479:/u.test(line))
                 && lines.every(line => /error TS(?:1479|283[45]):/u.test(line) || missingExportStar.test(line))
             ) {
                 t.todo(commonJsDeclarationsTodo);
@@ -716,6 +738,14 @@ describe('a dual package rebuild after a change of the source', () => {
         ].join('\n');
 
         assert.equal(await typeCheck(fixture.consumer, source, { module: 'esnext', moduleResolution: 'bundler' }), '');
+        // The "bundler" check reads the declarations of the "import" condition.
+        // The CommonJS declarations (".d.cts") of the "require" condition must change too.
+        if (hasCommonJsDeclarations(fixture.dist)) {
+            assert.equal(
+                await typeCheck(fixture.consumer, source, { module: 'node16', moduleResolution: 'node16' }, 'cts'),
+                '',
+            );
+        }
     });
 
     it('removes the files and the export of a removed sub-package', async () => {
