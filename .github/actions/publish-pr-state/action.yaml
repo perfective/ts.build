@@ -1,0 +1,43 @@
+name: Publish PR State
+description: >-
+    Checks the Publish PR request again in the job that runs Claude:
+    the sender, the release issue or the PR, the tag, a merged Publish PR, the branch, and the open Publish PRs.
+inputs:
+    token:
+        description: The job token, to read the repository.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    event:
+        description: The event name, `issues` or a comment event.
+        required: true
+    number:
+        description: The number of the release issue or the PR of the event.
+        required: true
+    sender:
+        description: The login of the event sender.
+        required: true
+    version:
+        description: The version to publish.
+        required: true
+    branch:
+        description: The Publish branch.
+        required: true
+    issue:
+        description: The number of the release issue.
+        required: false
+        default: ''
+    package-name:
+        description: The npm package name, for example `@perfective/build`.
+        required: true
+outputs:
+    pr:
+        description: The number of the open Publish PR, or empty.
+    resume:
+        description: '`true` when the Publish branch exists.'
+    backport:
+        description: The backport branch of the version, `v<major>.<minor>.x`.
+runs:
+    using: node24
+    main: main.js

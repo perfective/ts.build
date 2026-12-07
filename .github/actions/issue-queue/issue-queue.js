@@ -1,7 +1,8 @@
 // Issue Queue: a parent issue with the `claude-queue` label runs its sub-issues one at a time, in their order.
 // Only numbers, the repository, and the sender login are inputs.
 // Issue titles are read only to find release issues. Issue bodies are never used.
-import { GitHubError, splitRepository } from '../lib/github.js';
+import { splitRepository } from '../lib/github.js';
+import { hasWriteAccess } from '../lib/publish.js';
 
 const signature = '*Posted by GitHub Actions (Issue Queue workflow)*';
 const approvedPattern = /<!-- issue-queue-approved: (?<list>[0-9 ]+) -->/u;
@@ -109,17 +110,7 @@ export async function issueQueue(io, { client }) {
     // An issue author can close their own issue, and that must not start Claude.
     // A 404 means that the sender is not a user of this repository. Any other error fails the job,
     // so a queue does not stall behind a green run.
-    /** @type {string} */
-    let permission;
-    try {
-        permission = (await github.get(`/repos/${repository}/collaborators/${sender}/permission`)).permission;
-    } catch (error) {
-        if (!(error instanceof GitHubError && error.status === 404)) {
-            throw new Error(`Could not read the permission of ${sender}: ${error.message}`, { cause: error });
-        }
-        permission = 'none';
-    }
-    if (!['admin', 'maintain', 'write'].includes(permission)) {
+    if (!(await hasWriteAccess(github, repository, sender))) {
         io.info(`${sender} has no write access, so the queue does not move.`);
         return;
     }

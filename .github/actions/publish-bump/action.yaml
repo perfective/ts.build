@@ -1,0 +1,33 @@
+name: Publish Bump
+description: >-
+    Sets the version in `package.json` and `package-lock.json` with `npm version` when it differs,
+    reads the last tag, and describes the run for the Claude prompt.
+inputs:
+    version:
+        description: The version to publish.
+        required: true
+    resume:
+        description: '`true` when the Publish branch exists.'
+        required: false
+        default: 'false'
+    event:
+        description: The event name.
+        required: true
+    author:
+        description: The author of the comment, for a comment event.
+        required: false
+        default: ''
+    body:
+        description: The comment, for a comment event.
+        required: false
+        default: ''
+outputs:
+    bumped:
+        description: '`true` when the action set the version.'
+    last-tag:
+        description: The last tag before the checkout.
+    text:
+        description: The description of the run for the prompt.
+runs:
+    using: node24
+    main: main.js

@@ -4,6 +4,8 @@
 // npm runs with an allowlist of variables, not the environment of the step:
 // that also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
 
+import { isolatedEnv } from '../lib/npm.js';
+
 const commitTools = '--disallowedTools mcp__github_file_ops__commit_files mcp__github_file_ops__delete_files';
 
 export const notes = {
@@ -36,15 +38,6 @@ export const notes = {
         'Report the error as **NEEDS HUMAN**.',
     ].join(' '),
 };
-
-/**
- * The environment of npm: only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`.
- * @param {NodeJS.ProcessEnv} env
- * @returns {Record<string, string>}
- */
-export function isolatedEnv(env) {
-    return { PATH: env.PATH ?? '', HOME: env.HOME ?? '', CI: 'true', npm_config_ignore_scripts: 'true' };
-}
 
 /**
  * Claude arguments that add the note to the system prompt.

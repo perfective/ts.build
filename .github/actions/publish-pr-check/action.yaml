@@ -1,0 +1,40 @@
+name: Publish PR Check
+description: >-
+    Passes when Claude succeeded and the Publish PR is open.
+    Otherwise comments on the release issue or the PR with the reason and how to retry, and fails.
+inputs:
+    token:
+        description: The job token, to read the PRs and comment.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The release issue when a label started the run; otherwise the PR the request came from.
+        required: true
+    version:
+        description: The version to publish.
+        required: true
+    branch:
+        description: The Publish branch.
+        required: true
+    backport:
+        description: The backport branch of the version.
+        required: true
+    selected:
+        description: The PR that the state step selected (empty when it was not open yet).
+        required: false
+        default: ''
+    claude-step:
+        description: The conclusion of the Claude step.
+        required: true
+    claude-conclusion:
+        description: The `conclusion` output of the Claude step, set only when Claude ran and succeeded.
+        required: false
+        default: ''
+    run-url:
+        description: The URL of the workflow run.
+        required: true
+runs:
+    using: node24
+    main: main.js

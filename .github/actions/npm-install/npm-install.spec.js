@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { fakeIo } from '../lib/testing.js';
-import { isolatedEnv, notes, npmInstall } from './npm-install.js';
+import { isolatedEnv } from '../lib/npm.js';
+import { notes, npmInstall } from './npm-install.js';
 
 const environment = {
     PATH: '/usr/bin',

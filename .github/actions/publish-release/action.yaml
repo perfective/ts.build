@@ -1,0 +1,38 @@
+name: Publish Release
+description: >-
+    Checks that the sender of a Publish PR request has write access,
+    and finds the version and the open release issue.
+    A comment on a PR that is not from a `publish-v<version>` branch in this repository sets no outputs.
+inputs:
+    token:
+        description: The job token, to read the permission, the PR, and the issues.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    event:
+        description: The event name, `issues` or a comment event.
+        required: true
+    title:
+        description: The title of the release issue, for an `issues` event.
+        required: false
+        default: ''
+    number:
+        description: The number of the release issue or the PR of the event.
+        required: true
+    sender:
+        description: The login of the event sender.
+        required: true
+    package-name:
+        description: The npm package name, for example `@perfective/build`.
+        required: true
+outputs:
+    version:
+        description: The version to publish.
+    branch:
+        description: The Publish branch, `publish-v<version>`.
+    issue:
+        description: The number of the release issue.
+runs:
+    using: node24
+    main: main.js
