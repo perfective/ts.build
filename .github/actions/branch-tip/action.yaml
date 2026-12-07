@@ -1,0 +1,21 @@
+name: Branch Tip
+description: Sets `current` to `true` when the head SHA of the event is still the tip of the PR branch.
+inputs:
+    token:
+        description: The job token, to read the PR.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The PR number.
+        required: true
+    sha:
+        description: The head SHA of the event.
+        required: true
+outputs:
+    current:
+        description: '`true` when the PR head is still the SHA, `false` otherwise.'
+runs:
+    using: node24
+    main: main.js

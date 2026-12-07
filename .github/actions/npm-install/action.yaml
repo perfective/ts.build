@@ -1,0 +1,24 @@
+name: Isolated npm Install
+description: >-
+    Installs the dependencies with `npm ci` (or `npm install`) without lifecycle scripts,
+    in an environment that has only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`,
+    so npm cannot read the job tokens or the OIDC request variables.
+inputs:
+    on-failure:
+        description: >-
+            `fail` fails the step when `npm ci` fails.
+            `report` tries `npm install`, and on a failure sets a note and takes away the commit tools.
+            `report-eresolve` also keeps the commit tools after an `ERESOLVE` error,
+            so Claude can follow the `npm install --force` steps of the `update-dependency` skill.
+        required: false
+        default: report-eresolve
+outputs:
+    note:
+        description: The install result for the prompt.
+    failed:
+        description: '`true` when the dependencies are not installed.'
+    claude-args:
+        description: The Claude arguments of a failed install (empty otherwise).
+runs:
+    using: node24
+    main: main.js

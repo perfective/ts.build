@@ -35,13 +35,19 @@ on:
                 description: The Claude GitHub App token. The caller passes it by name.
                 required: true
 
+# Each `$/.github/actions/...` step loads the action from the repository and commit of this file, not from the caller,
+# and it needs no checkout. The actions are JavaScript, with unit tests next to them.
 jobs:
-    # A newer review replaces the older ones: the review job waits in the `claude-<number>` queue (`queue: max`),
-    # and GitHub does not allow `cancel-in-progress: true` with `queue: max`.
-    # Thus, this job, outside the lock, cancels the other unfinished Dependency Review runs of the PR first.
-    # Only Dependency Review runs: a Claude or Cursor Fix job on the branch finishes, and then the review starts.
-    supersede:
-        name: Cancel the older reviews
+    # `pull_request` runs the PR version of this workflow, and a `./` call loads each `$/` action from that commit.
+    # A file under `.github/workflows/` needs the `workflows` permission to change, but `.github/actions/` needs only
+    # `contents: write`, which the Claude GitHub App has. Thus, no job with a write token or the Claude secret
+    # runs before this job confirms that `.github/actions/` at the run commit is the same as on the default branch.
+    # This job is a `run:` script on purpose: it lives under `.github/workflows/`, so a PR cannot change it either.
+    # In a consumer, `$/` is the pinned commit of `perfective/ts.build` that the caller workflow names,
+    # and a PR cannot change that pin without the `workflows` permission. Thus, the job passes without a comparison:
+    # the consumer's own `.github/actions/` is not the code that runs.
+    trust:
+        name: Confirm the action code
         # Renovate PRs only, and only when Renovate pushed (opened, rebased, or recreated the branch),
         # so the follow-up commits pushed by Claude do not start another review.
         # A maintainer can rerun the review with the `claude-review` label.
@@ -59,59 +65,68 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
+            contents: read # Read the tree of `.github/actions/`
+
+        steps:
+            # `$/` is the repository and the commit of this workflow file: `job.workflow_repository` and `job.workflow_sha`.
+            # In a `./` call, that is this repository at the test merge commit.
+            # The tree SHA of a directory changes with any file under it, `action.yaml` included.
+            # Any API error fails the job, so the review never runs on action code that this step did not check.
+            - name: Confirm that the actions are the actions of the default branch
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  WORKFLOW_REPO: ${{ job.workflow_repository }}
+                  RUN_SHA: ${{ job.workflow_sha }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${WORKFLOW_REPO}" ] || [ -z "${RUN_SHA}" ]; then
+                      echo "::error::The job context does not name the repository and the commit of this workflow."
+                      exit 1
+                  fi
+                  if [ "${WORKFLOW_REPO}" != "${REPO}" ]; then
+                      echo "The actions load from ${WORKFLOW_REPO} at ${RUN_SHA}, the commit that the caller workflow pins."
+                      exit 0
+                  fi
+                  actions_tree() {
+                      gh api "repos/${REPO}/contents/.github?ref=$1" \
+                          --jq '[.[] | select(.name == "actions" and .type == "dir") | .sha] | first // "none"'
+                  }
+                  run_tree="$(actions_tree "${RUN_SHA}")"
+                  default_tree="$(actions_tree "refs/heads/${DEFAULT_BRANCH}")"
+                  if [ "${run_tree}" != "${default_tree}" ]; then
+                      echo "::error::.github/actions/ at ${RUN_SHA} (tree ${run_tree}) is not the same as on" \
+                          "${DEFAULT_BRANCH} (tree ${default_tree})." \
+                          "Dependency Review does not run action code that is not on ${DEFAULT_BRANCH}." \
+                          "If ${DEFAULT_BRANCH} changed .github/actions/ after this event, tick the rebase checkbox." \
+                          "Otherwise, review the change by hand."
+                      exit 1
+                  fi
+                  echo ".github/actions/ at ${RUN_SHA} is the same as on ${DEFAULT_BRANCH} (tree ${run_tree})."
+
+    # A newer review replaces the older ones: the review job waits in the `claude-<number>` queue (`queue: max`),
+    # and GitHub does not allow `cancel-in-progress: true` with `queue: max`.
+    # Thus, this job, outside the lock, cancels the other unfinished Dependency Review runs of the PR first.
+    # Only Dependency Review runs: a Claude or Cursor Fix job on the branch finishes, and then the review starts.
+    supersede:
+        name: Cancel the older reviews
+        # `trust` has the event conditions: when it skips or fails, this job and the review are skipped.
+        needs: trust
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
             actions: write # Cancel the older runs of this workflow
 
         steps:
             - name: Cancel the older Dependency Review runs of this PR
-              working-directory: ${{ runner.temp }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
-                  BRANCH: ${{ github.event.pull_request.head.ref }}
-                  NUMBER: ${{ github.event.pull_request.number }}
-                  RUN_ID: ${{ github.run_id }}
-              run: |
-                  set -euo pipefail
-                  # Only older runs: of two runs that start together, the newer one stays.
-                  # A run that only skipped its jobs is complete already, so it is not in the list.
-                  # `-f` with `--method GET` puts the branch name in the query string with URL encoding.
-                  # In a called workflow, the run belongs to the caller.
-                  # Each caller must be named `dependency-review.yaml`.
-                  runs="$(gh api --paginate --method GET \
-                      "/repos/${REPO}/actions/workflows/dependency-review.yaml/runs" \
-                      -f event=pull_request -f branch="${BRANCH}" -F per_page=100 \
-                      | jq -rs --argjson run "${RUN_ID}" --argjson pr "${NUMBER}" '
-                          [.[].workflow_runs[]
-                              | select(.id < $run
-                                  and .status != "completed"
-                                  and any(.pull_requests[]?; .number == $pr))
-                              | .id]
-                          | .[]')"
-                  # A run can finish between the list and the cancel: GitHub then refuses the cancel with a 409.
-                  # Any refused or failed cancel is checked: the job goes on only when that run is complete.
-                  # An older review that stays active could push a follow-up for the old dependency state.
-                  for id in ${runs}; do
-                      canceled=false
-                      for attempt in 1 2 3; do
-                          if gh api --method POST "/repos/${REPO}/actions/runs/${id}/cancel" > /dev/null; then
-                              echo "Canceled the older review run ${id}."
-                              canceled=true
-                              break
-                          fi
-                          status="$(gh api "/repos/${REPO}/actions/runs/${id}" --jq '.status' || echo unknown)"
-                          if [ "${status}" = completed ]; then
-                              echo "The older review run ${id} is complete."
-                              canceled=true
-                              break
-                          fi
-                          echo "Could not cancel run ${id} (status ${status}, attempt ${attempt})."
-                          sleep 10
-                      done
-                      if [ "${canceled}" != true ]; then
-                          echo "::error::The older review run ${id} is still active, and it could not be canceled."
-                          exit 1
-                      fi
-                  done
+              uses: $/.github/actions/supersede-reviews
+              with:
+                  token: ${{ github.token }}
+                  repository: ${{ github.repository }}
+                  branch: ${{ github.event.pull_request.head.ref }}
+                  number: ${{ github.event.pull_request.number }}
+                  run-id: ${{ github.run_id }}
 
     review:
         name: Review the dependency update
@@ -149,21 +164,12 @@ jobs:
             # Any API error fails the job, so the review never runs on a head that this step did not check.
             - name: Confirm the event head is still the branch tip
               id: head
-              working-directory: ${{ runner.temp }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
-                  NUMBER: ${{ github.event.pull_request.number }}
-                  SHA: ${{ github.event.pull_request.head.sha }}
-              run: |
-                  set -euo pipefail
-                  tip="$(gh api "/repos/${REPO}/pulls/${NUMBER}" --jq '.head.sha')"
-                  if [ "${tip}" = "${SHA}" ]; then
-                      echo "current=true" >> "${GITHUB_OUTPUT}"
-                  else
-                      echo "::notice::The branch moved from ${SHA} to ${tip}, so this run does not review it."
-                      echo "current=false" >> "${GITHUB_OUTPUT}"
-                  fi
+              uses: $/.github/actions/branch-tip
+              with:
+                  token: ${{ github.token }}
+                  repository: ${{ github.repository }}
+                  number: ${{ github.event.pull_request.number }}
+                  sha: ${{ github.event.pull_request.head.sha }}
 
             # The commit of the event, not the branch name: the checkout cannot pick up a later push.
             # The Claude action fails if the PR head is no longer this commit,
@@ -189,145 +195,27 @@ jobs:
             # `npm install` then fixes the lockfile, and Claude commits the fix.
             # When both fail (for example, a peer dependency conflict), the job goes on,
             # so Claude reports the error instead of the job stopping before Claude starts.
+            # The action runs npm with only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`:
+            # the job has `id-token: write`, so the step has the OIDC request variables, and npm must not see them.
             - name: Install dependencies
               id: install
               if: steps.head.outputs.current == 'true'
-              run: |
-                  # Run npm with an allowlist of variables, not the environment of the step.
-                  # The job has `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
-                  # and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the App token.
-                  # `env -i` also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
-                  isolated_npm() {
-                      env -i "PATH=${PATH}" "HOME=${HOME}" CI=true npm_config_ignore_scripts=true npm "$@"
-                  }
-                  # Keep the output of `npm install`: only an `ERESOLVE` error can need `npm install --force`.
-                  install_log="${RUNNER_TEMP}/npm-install.log"
-                  installed=false
-                  if isolated_npm ci --ignore-scripts; then
-                      installed=true
-                  elif isolated_npm install --ignore-scripts > "${install_log}" 2>&1; then
-                      cat "${install_log}"
-                      installed=true
-                  else
-                      cat "${install_log}"
-                  fi
-                  if [ "${installed}" = true ]; then
-                      echo "note=The dependencies are installed." >> "${GITHUB_OUTPUT}"
-                      echo "failed=false" >> "${GITHUB_OUTPUT}"
-                  elif grep -Eq '^npm (error|ERR!) code ERESOLVE$' "${install_log}"; then
-                      echo "::warning::npm could not resolve the peer dependencies. Claude reports the error."
-                      note="Both \`npm ci\` and \`npm install\` failed with \`ERESOLVE\`,"
-                      note="${note} so the dependencies are not installed."
-                      note="${note} Run \`npm install\` to see the error."
-                      note="${note} When the \`update-dependency\` skill allows \`npm install --force\` for this error"
-                      note="${note} (for example, a \`@perfective/build\` update that raises its peer ranges),"
-                      note="${note} follow its steps: change the ranges in \`package.json\`,"
-                      note="${note} run \`npm install --force\`,"
-                      note="${note} check that \`npm ls --all\` reports no \`invalid\` package,"
-                      note="${note} check that \`npm ci\` passes,"
-                      note="${note} and run the full verification."
-                      note="${note} Commit only when each of these checks passes."
-                      note="${note} Otherwise, do not commit anything in this run,"
-                      note="${note} \`package-lock.json\` included,"
-                      note="${note} and any other instruction to commit does not apply:"
-                      note="${note} report the error as **NEEDS HUMAN** with what has to change first"
-                      note="${note} (for example, a peer dependency that needs another update to land first)."
-                      note="${note} Do not use \`--legacy-peer-deps\`."
-                      {
-                          echo "note=${note}"
-                          echo "failed=true"
-                          # The commit tools stay on: Claude can commit an update that the skill makes with `--force`.
-                          # The note also goes into the system prompt (the Claude workflow has no prompt input).
-                          # Single quotes: the note has backticks and no single quotes.
-                          echo "claude-args=--append-system-prompt '${note}'"
-                      } >> "${GITHUB_OUTPUT}"
-                  else
-                      echo "::warning::npm could not install the dependencies. Claude reports the error."
-                      note="Both \`npm ci\` and \`npm install\` failed, so the dependencies are not installed,"
-                      note="${note} and lint and the build cannot run."
-                      note="${note} Do not commit anything in this run, \`package-lock.json\` included:"
-                      note="${note} the commit tools are off, and any other instruction to commit does not apply."
-                      note="${note} Run \`npm install\` to see the error, and report it as **NEEDS HUMAN**"
-                      note="${note} with what has to change first"
-                      note="${note} (for example, a peer dependency that needs another update to land first)."
-                      note="${note} Do not work around it with \`--force\` or \`--legacy-peer-deps\`."
-                      {
-                          echo "note=${note}"
-                          echo "failed=true"
-                          # Without the commit tools, no instruction in the prompt or the skill can commit.
-                          # The note also goes into the system prompt (the Claude workflow has no prompt input).
-                          # Single quotes: the note has backticks and no single quotes.
-                          echo "claude-args=--disallowedTools mcp__github_file_ops__commit_files" \
-                              "mcp__github_file_ops__delete_files --append-system-prompt '${note}'"
-                      } >> "${GITHUB_OUTPUT}"
-                  fi
+              uses: $/.github/actions/npm-install
+              with:
+                  on-failure: report-eresolve
 
             # The inputs come from the pinned caller, not from the event.
-            # They go through `env`. This step checks them before they become tool rules.
+            # They go through `with`. The action checks them before they become tool rules.
             # `rules` is the `npm run` and `WebFetch` lines. `verify` is the sentence for the prompts.
             - name: Build the tool rules
               id: tools
               if: steps.head.outputs.current == 'true'
-              env:
-                  SCRIPTS: ${{ inputs.verify-scripts }}
-                  EXTRA: ${{ inputs.extra-allowed-tools }}
-                  DOMAINS: ${{ inputs.webfetch-domains }}
-                  MODEL: ${{ inputs.model }}
-              run: |
-                  set -euo pipefail
-                  # `set -f`: a wildcard must reach the check, not a file name in the checkout.
-                  set -f
-                  # Letters, digits, `.`, and `-`, then an optional `[1m]`.
-                  # A space would become another `claude_args` flag.
-                  model_pattern='^[a-z0-9.-]+(\[1m\])?$'
-                  [[ "${MODEL}" =~ ${model_pattern} ]] || { echo "::error::Bad model: ${MODEL}"; exit 1; }
-                  rules=
-                  names=()
-                  for s in ${SCRIPTS}; do
-                      [[ "${s}" =~ ^[a-z0-9:_-]+$ ]] || { echo "::error::Bad script name: ${s}"; exit 1; }
-                      rules+="\"Bash(npm run ${s})\""$'\n'
-                      names+=("${s}")
-                  done
-                  if [ "${#names[@]}" -eq 0 ]; then
-                      echo "::error::verify-scripts is empty."
-                      exit 1
-                  fi
-                  verify="Verify with"
-                  i=0
-                  for s in "${names[@]}"; do
-                      i=$((i + 1))
-                      if [ "${i}" -eq 1 ]; then
-                          verify="${verify} \`npm run ${s}\`"
-                      else
-                          verify="${verify}, \`npm run ${s}\`"
-                      fi
-                  done
-                  verify="${verify}."
-                  for d in ${DOMAINS}; do
-                      [[ "${d}" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::Bad domain: ${d}"; exit 1; }
-                      rules+="\"WebFetch(domain:${d})\""$'\n'
-                  done
-                  # One quoted rule. A built-in name may have a specifier in parentheses, with no quote inside.
-                  # An MCP rule is the exact name `mcp__<server>__<tool>`, with no specifier.
-                  rule_pattern='^"[A-Za-z]+(\([^"]+\))?"$'
-                  mcp_pattern='^"mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+"$'
-                  while IFS= read -r line; do
-                      [ -z "${line}" ] && continue
-                      [[ "${line}" =~ ${rule_pattern} ]] || [[ "${line}" =~ ${mcp_pattern} ]] \
-                          || { echo "::error::Bad tool rule: ${line}"; exit 1; }
-                      rules+="${line}"$'\n'
-                  done <<< "${EXTRA}"
-                  echo "Verification: ${verify}"
-                  delimiter="rules_$(openssl rand -hex 8)"
-                  {
-                      echo "model=${MODEL}"
-                      echo "rules<<${delimiter}"
-                      printf '%s' "${rules}"
-                      echo "${delimiter}"
-                      echo "verify<<${delimiter}"
-                      printf '%s\n' "${verify}"
-                      echo "${delimiter}"
-                  } >> "${GITHUB_OUTPUT}"
+              uses: $/.github/actions/tool-rules
+              with:
+                  verify-scripts: ${{ inputs.verify-scripts }}
+                  extra-allowed-tools: ${{ inputs.extra-allowed-tools }}
+                  webfetch-domains: ${{ inputs.webfetch-domains }}
+                  model: ${{ inputs.model }}
 
             - name: Review with the update-dependency skill
               id: claude
@@ -416,20 +304,16 @@ jobs:
                   ${{ !cancelled() && steps.head.outputs.current != 'false'
                   && steps.tools.conclusion != 'failure'
                   && steps.claude.conclusion != 'failure' && steps.claude.outputs.conclusion == '' }}
-              working-directory: ${{ runner.temp }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GH_REPO: ${{ github.repository }}
-                  NUMBER: ${{ github.event.pull_request.number }}
-                  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-              run: |
-                  set -euo pipefail
-                  gh issue comment "${NUMBER}" --body "$(printf '%s\n\n%s\n%s\n%s\n%s\n' \
-                      "Claude did not run (${RUN})." \
-                      '**NEEDS HUMAN**: if the log says "Workflow validation failed",' \
-                      'the PR is based on an older `main`.' \
-                      'Tick the rebase checkbox, so Renovate recreates the branch.' \
-                      'Otherwise, check the first failed step in the log.')"
-                  gh pr edit "${NUMBER}" --add-label "help wanted"
-                  echo "::error::Claude did not run. See the workflow log of the Claude step."
-                  exit 1
+              uses: $/.github/actions/claude-not-run
+              with:
+                  token: ${{ github.token }}
+                  repository: ${{ github.repository }}
+                  number: ${{ github.event.pull_request.number }}
+                  label: help wanted
+                  body: |
+                      Claude did not run (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+                      **NEEDS HUMAN**: if the log says "Workflow validation failed",
+                      the PR is based on an older `main`.
+                      Tick the rebase checkbox, so Renovate recreates the branch.
+                      Otherwise, check the first failed step in the log.

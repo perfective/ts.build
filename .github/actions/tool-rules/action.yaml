@@ -1,0 +1,29 @@
+name: Claude Tool Rules
+description: >-
+    Checks the verification scripts, the WebFetch domains, the extra tool rules, and the model
+    of a reusable Claude workflow, and builds the `--allowedTools` rules and the verification sentence.
+inputs:
+    verify-scripts:
+        description: The npm scripts that Claude can run to verify a change, separated by spaces.
+        required: true
+    extra-allowed-tools:
+        description: More `--allowedTools` rules, one quoted rule on each line.
+        required: false
+        default: ''
+    webfetch-domains:
+        description: The WebFetch domains, separated by spaces.
+        required: false
+        default: ''
+    model:
+        description: The Claude model.
+        required: true
+outputs:
+    model:
+        description: The checked model.
+    rules:
+        description: The `npm run`, `WebFetch`, and extra rules, one quoted rule on each line.
+    verify:
+        description: The verification sentence for the prompts.
+runs:
+    using: node24
+    main: main.js

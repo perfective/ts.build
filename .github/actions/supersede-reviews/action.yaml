@@ -1,0 +1,21 @@
+name: Supersede Dependency Reviews
+description: Cancels the older unfinished `dependency-review.yaml` runs of a PR, and fails when one stays active.
+inputs:
+    token:
+        description: 'The job token (`actions: write`), to list and cancel the runs.'
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    branch:
+        description: The PR head branch.
+        required: true
+    number:
+        description: The PR number.
+        required: true
+    run-id:
+        description: The id of this run. Only older runs are canceled.
+        required: true
+runs:
+    using: node24
+    main: main.js

@@ -1,0 +1,20 @@
+name: Claude Issue PR
+description: >-
+    On an issue, finds the open PR that Claude opened for it,
+    and then sets the Claude arguments that take away the commit tools and ask for the request on that PR.
+inputs:
+    token:
+        description: The job token, to list the open PRs.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The issue number.
+        required: true
+outputs:
+    claude-args:
+        description: The Claude arguments when the issue has an open Claude PR (empty otherwise).
+runs:
+    using: node24
+    main: main.js

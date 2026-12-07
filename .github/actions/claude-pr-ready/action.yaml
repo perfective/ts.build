@@ -1,0 +1,18 @@
+name: Claude PR Ready
+description: Marks the PR that Claude opened for an issue ready for review.
+inputs:
+    token:
+        description: The job token, to read and update the PR.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The issue or PR number of the event.
+        required: true
+    is-pr:
+        description: '`true` when the event is on a PR.'
+        required: true
+runs:
+    using: node24
+    main: main.js

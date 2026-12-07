@@ -139,3 +139,15 @@ export function fakeGitHub(routes) {
         },
     };
 }
+
+/**
+ * A PR of the REST API.
+ * @param {number} number
+ * @param {string} ref
+ * @param {object} [options]
+ * @param {string} [options.login]
+ * @param {string | null} [options.repo]
+ */
+export function pull(number, ref, { login = 'claude[bot]', repo = 'o/r' } = {}) {
+    return { number, user: { login }, head: { ref, repo: repo === null ? null : { full_name: repo } } };
+}

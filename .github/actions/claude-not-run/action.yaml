@@ -1,0 +1,22 @@
+name: Claude Did Not Run
+description: Comments on the issue or PR that Claude did not run, adds an optional label, and fails the step.
+inputs:
+    token:
+        description: The job token, to comment and to add the label.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The issue or PR number.
+        required: true
+    body:
+        description: The comment.
+        required: true
+    label:
+        description: A label to add, for example `help wanted`.
+        required: false
+        default: ''
+runs:
+    using: node24
+    main: main.js

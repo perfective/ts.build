@@ -980,6 +980,21 @@ The jobs are in [`reusable-dependency-review.yaml`](.github/workflows/reusable-d
   The reusable workflow repeats the same branch check.
   It matches the branch name, because Renovate adds labels after it opens the pull request.
 
+- The first job, `trust`, confirms that `.github/actions/` at the commit of the workflow
+  (`job.workflow_sha`, the test merge in a `./` call) is the same tree as on the default branch.
+  The other jobs need it, so no job with a write token or the Claude secret runs PR action code:
+  a `./` call loads each `$/` action from the PR commit.
+  A file under `.github/actions/` needs only `contents: write` to change, which the Claude GitHub App has,
+  so the Workflow Change label comes too late for this run.
+  `trust` is a `run:` script under `.github/workflows/`, which a PR cannot change without the `workflows` permission.
+  It compares the directory tree SHAs from the contents API, and any API error fails it.
+  When the trees differ, the run fails, and the maintainer reviews the change.
+  When the default branch changed `.github/actions/` after the event, tick the rebase checkbox.
+  In a consumer, `$/` is the pinned commit of `perfective/ts.build` (`job.workflow_repository` is not the repository
+  of the run), and a PR cannot change the pin without the `workflows` permission.
+  Thus, `trust` passes without a comparison, and a change to the consumer's own `.github/actions/` does not stop it.
+  When the job context does not name the repository and the commit of the workflow, `trust` fails.
+
 - Inside the `claude-<number>` lock, the job compares the PR head with the head SHA of the event.
     - If the branch has a newer head, the job skips the review without a report.
       A newer Renovate push starts its own review.

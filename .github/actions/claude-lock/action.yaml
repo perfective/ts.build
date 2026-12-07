@@ -1,0 +1,29 @@
+name: Claude Lock
+description: >-
+    Finds the lock of a Claude request: the issue of a PR that Claude opened for an issue, or the issue or PR number.
+    Also finds a fork PR and a Publish PR.
+inputs:
+    token:
+        description: The job token, to read the PR.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    number:
+        description: The issue or PR number of the event.
+        required: true
+    is-pr:
+        description: '`true` when the event is on a PR.'
+        required: true
+outputs:
+    lock:
+        description: The number of the `claude-<number>` concurrency group.
+    claude-pr:
+        description: The PR number when Claude opened the PR for an issue (empty otherwise).
+    fork:
+        description: '`true` for a PR from a fork, also a deleted one.'
+    publish:
+        description: '`true` for a Publish PR (a `publish-vX.Y.Z` branch in this repository).'
+runs:
+    using: node24
+    main: main.js
