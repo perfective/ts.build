@@ -1,0 +1,27 @@
+name: Cursor Fix Resolve
+description: >-
+    Resolves the saved Cursor threads whose last workflow reply names the fix commit or the reviewed commit,
+    and does not ask for a decision.
+inputs:
+    token:
+        description: The job token, to read and resolve the review threads.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    sha:
+        description: The verified fix commit, or the reviewed commit.
+        required: true
+    before:
+        description: The reviewed commit.
+        required: true
+    ids:
+        description: The comment IDs of the saved findings, separated by spaces.
+        required: false
+        default: ''
+runs:
+    using: node24
+    main: main.js

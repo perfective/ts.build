@@ -1,0 +1,40 @@
+name: Cursor Fix Route
+description: >-
+    Decides what to do with a finished Cursor review: `fix` (rounds 1 and 2), `report` (round 3 and later), or `none`.
+inputs:
+    token:
+        description: The job token, to read the PR, its comments, its review threads, and the Dependency Review runs.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    comment-body:
+        description: The body of the Cursor result in the event (untrusted; only a SHA is read from it).
+        required: false
+        default: ''
+    comment-created-at:
+        description: The creation time of the Cursor result in the event.
+        required: true
+outputs:
+    action:
+        description: '`fix`, `report`, or `none`.'
+    pr:
+        description: The PR number.
+    branch:
+        description: The PR branch.
+    sha:
+        description: The reviewed head.
+    kind:
+        description: '`dependency` or `issue`.'
+    issue:
+        description: The issue of a Claude issue PR.
+    lock:
+        description: The number of the `claude-<number>` lock.
+    round:
+        description: The fix round.
+runs:
+    using: node24
+    main: main.js

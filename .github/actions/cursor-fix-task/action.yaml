@@ -1,0 +1,19 @@
+name: Cursor Fix Task
+description: The part of the Cursor Fix prompt that depends on the kind of PR.
+inputs:
+    kind:
+        description: '`dependency` or `issue`.'
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    issue:
+        description: The issue of a Claude issue PR.
+        required: false
+        default: ''
+outputs:
+    text:
+        description: The task for the prompt.
+runs:
+    using: node24
+    main: main.js

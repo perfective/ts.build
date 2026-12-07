@@ -1,0 +1,14 @@
+name: Restore Project Settings
+description: >-
+    Puts the default-branch copies of `.claude` and `.mcp.json` back in the checkout,
+    so a PR checkout cannot change the project settings of the agent.
+inputs:
+    token:
+        description: The job token, to fetch the default branch.
+        required: true
+    base:
+        description: The default branch.
+        required: true
+runs:
+    using: node24
+    main: main.js

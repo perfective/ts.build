@@ -1,0 +1,20 @@
+name: Cursor Fix Report
+description: >-
+    Round 3 and later: reports the remaining Cursor findings as NEEDS HUMAN and adds `help wanted`,
+    unless the head moved or a report for it already ran.
+inputs:
+    token:
+        description: The job token, to read the PR, comment, and label.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    sha:
+        description: The reviewed commit.
+        required: true
+runs:
+    using: node24
+    main: main.js

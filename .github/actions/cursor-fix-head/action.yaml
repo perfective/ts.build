@@ -1,0 +1,23 @@
+name: Cursor Fix Head
+description: >-
+    Confirms that the reviewed commit is still the branch tip of the checkout,
+    and that no fix round or report for it ran while the job waited for the lock.
+inputs:
+    token:
+        description: The job token, to read the PR comments.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    sha:
+        description: The reviewed commit.
+        required: true
+outputs:
+    current:
+        description: '`true` when the job goes on with the reviewed commit.'
+runs:
+    using: node24
+    main: main.js

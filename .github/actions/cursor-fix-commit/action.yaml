@@ -1,0 +1,39 @@
+name: Cursor Fix Commit
+description: >-
+    Counts only the one commit that this Claude run made, from the results of the commit tools in the execution file.
+    When it cannot tie the branch tip to the run, it reports that on the PR and fails.
+inputs:
+    token:
+        description: The job token, to read the branch and the commit, and to report.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    branch:
+        description: The PR branch.
+        required: true
+    before:
+        description: The reviewed commit.
+        required: true
+    execution-file:
+        description: The execution file of the Claude step.
+        required: false
+        default: ''
+    run-url:
+        description: The URL of the workflow run.
+        required: true
+outputs:
+    state:
+        description: '`none`, `verified`, or `unverified`.'
+    sha:
+        description: The verified commit, or the reviewed commit otherwise.
+    tip:
+        description: The branch tip.
+    reason:
+        description: Why the commit is not verified.
+runs:
+    using: node24
+    main: main.js

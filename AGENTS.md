@@ -522,11 +522,11 @@ Thus, the workflows install without lifecycle scripts and without stored git cre
 - Each checkout sets `persist-credentials: false`, so the job token is not in `.git/config` during the install.
   The Claude action sets its own git credentials when it starts, after the install.
 - In those four jobs, each npm command of a workflow step (`npm ci`, `npm install`, and `npm version`)
-  runs through the `isolated_npm` shell function.
-  The function runs npm with `env -i` and only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`.
+  runs in the `npm-install` and `publish-bump` actions with the environment of `isolatedEnv` (`.github/actions/lib/npm.js`):
+  only `PATH`, `HOME`, `CI`, and `npm_config_ignore_scripts`.
   The jobs have `id-token: write`, so the runner gives each step `ACTIONS_ID_TOKEN_REQUEST_URL`
   and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, which can request an OIDC token and then the Claude GitHub App token.
-  The install steps do not set `GITHUB_TOKEN` or `GH_TOKEN`, and `env -i` drops them if a later change does.
+  The allowlist also drops `GITHUB_TOKEN`, `GH_TOKEN`, and any other variable of the runner.
   The Claude action starts after the install and requests its App token in its own process.
 - The install still runs in the job that has `id-token: write`,
   and the npm commands that Claude runs (for example, `npm run lint`) still have these variables.
@@ -585,6 +585,32 @@ It sets `permissions: contents: read`.
 The checks are `build / Build (22.x)`, `build / Build (24.x)`, and `build / Build (26.x)`.
 It runs `npm ci`, `npm run lint:build`, `npm run test:build`, `npm run dist`, and `npm run test:integration`
 on Node.js `22.x`, `24.x`, and `26.x`.
+
+### Workflow actions
+
+The logic of the workflows is in JavaScript actions in `.github/actions/<name>/`, not in `run:` scripts.
+The one exception is the `trust` job of Dependency Review (refer to [Dependency Review](#dependency-review)).
+Each action has `action.yaml` (`runs.using: node24`), `main.js`, the logic in `<name>.js`, and its unit tests in `<name>.spec.js`.
+`.github/actions/lib/` has the shared code: the inputs and outputs (`core.js`), the GitHub REST and GraphQL client (`github.js`),
+child processes (`exec.js`), JSON files with an optional byte order mark (`json.js`),
+SemVer (`semver.js`), the npm environment (`npm.js`),
+the Claude, Publish, and Cursor Fix rules (`claude.js`, `publish.js`, `cursor.js`), and the test fakes (`testing.js`).
+
+- The actions have no dependencies and no build step: they use only Node.js (`fetch`, `node:child_process`, `node:fs`).
+- A workflow step loads an action with `uses: $/.github/actions/<name>`.
+  `$/` is the repository and commit of the workflow file, also when another repository calls the reusable workflow,
+  so the step needs no checkout and no `@ref`, and a caller always runs the actions of its pinned commit.
+  It needs runner 2.336.0 or later.
+- Each action takes its dependencies (the GitHub client, `exec`, `sleep`, the clock) as arguments,
+  so the unit tests run it without the network, a runner, or a delay.
+- `npm test` runs `src/**/*.spec.js` and `.github/actions/**/*.spec.js`.
+  `npm run test:build` requires 100% line, branch, and function coverage of both, except `main.js` and `lib/testing.js`.
+- Prettier formats the actions. ESLint does not check them.
+- Workflow Change also watches `.github/actions/`: an action change is a workflow change.
+- A change to `.github/actions/` needs only `contents: write`, which the Claude GitHub App has.
+  A change to `.github/workflows/` also needs the `workflows` permission.
+  Thus, a `pull_request` job with a write token or a secret must not run the `$/` actions of a PR commit
+  (refer to [Dependency Review](#dependency-review)).
 
 ### Reusable workflows
 
@@ -667,14 +693,13 @@ The default is `github.com`, `raw.githubusercontent.com`, `www.npmjs.com`,
 A rule is a tool name with an optional specifier in parentheses, for example `"WebSearch"` or `"Bash(npm test)"`.
 An MCP rule is the exact name `mcp__<server>__<tool>`, with no specifier.
 A rule cannot have a quote inside it, so a line cannot add another argument, for example `--permission-mode`.
-The step rejects a script name, a domain, or a rule that does not match its pattern.
-It disables pathname expansion, so a wildcard is checked as itself.
+The `tool-rules` action rejects a script name, a domain, or a rule that does not match its pattern.
+It runs no shell, so a wildcard is checked as itself.
 An empty `verify-scripts` value is an error.
 When the step fails, the job fails without the "Claude did not run" report.
 When an earlier failure skips the step, the job still posts that report.
 In Cursor Fix, a failed tool-rule step does not record the fix round.
-The inputs reach that step through `env`.
-They do not appear directly in `run:`.
+The inputs reach that action through `with`, not through a shell script.
 `node-version` is the Node.js version of the job that runs Claude.
 `model` matches `^[a-z0-9.-]+(\[1m\])?$`.
 The optional `[1m]` suffix requests the 1 million token context window.
@@ -754,8 +779,8 @@ The `publish-pr` job keeps `publish-pr-<version>`, with `queue: max`.
 [`reusable-issue-queue.yaml`](.github/workflows/reusable-issue-queue.yaml) runs the Issue Queue.
 [`issue-queue.yaml`](.github/workflows/issue-queue.yaml) calls it with `./`.
 The input is `package-name` (required).
-The release check lowercases `release <package-name> v` and passes it to `jq` with `--arg`.
-The package name is not part of the `jq` program.
+The release check lowercases `release <package-name> v` and compares it with each title as a string prefix.
+The package name is not part of a regex.
 It declares the secret `ISSUE_QUEUE_TOKEN` with `required: true`.
 The caller passes it by name.
 The job keeps `environment: issue-queue`, the `issue-queue` group with `queue: max`, and `issues: write`.
@@ -1233,7 +1258,7 @@ pick the next sub-issue, let Claude open its PR, land the PR, and pick the next 
 - The queue stops at a release issue
   (the `release` label, or a title that starts with `Release <package-name> v`).
   This repository passes `@perfective/build`.
-  The reusable workflow passes that prefix to `jq` as an argument, in lower case.
+  The `issue-queue` action compares that prefix with the title as a string, in lower case.
   Like the workflows, the job matches labels and titles without case.
   The Claude workflow skips it, and Publish PR takes the `claude` label as the approval of a release.
 - The job posts each step on the parent: the approved list, each start, each stop, and the end of the queue.
@@ -1246,7 +1271,7 @@ pick the next sub-issue, let Claude open its PR, land the PR, and pick the next 
   Keep it only as a secret of the `issue-queue` environment, which allows only `main`.
 - The job uses the `issues` event, so it runs from `main`.
   It never checks out or runs repository code.
-  It reads issue titles only inside `jq`, to find release issues, and it never reads issue bodies.
+  It reads issue titles only to find release issues, and it never reads issue bodies.
 
 #### Planning an issue for the queue
 

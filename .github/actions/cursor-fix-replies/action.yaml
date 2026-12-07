@@ -1,0 +1,27 @@
+name: Cursor Fix Replies
+description: >-
+    Posts the replies that Claude wrote on the saved Cursor findings,
+    and reports the findings without a reply.
+inputs:
+    token:
+        description: The job token, to reply, comment, and label.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    ids:
+        description: The comment IDs of the saved findings, separated by spaces.
+        required: false
+        default: ''
+    file:
+        description: The replies file that Claude wrote.
+        required: true
+outputs:
+    accounted:
+        description: '`true` when every saved finding has a reply or is in a posted report.'
+runs:
+    using: node24
+    main: main.js

@@ -1,0 +1,33 @@
+name: Cursor Fix Round
+description: Posts the round marker, which counts the round and stops a second fix run for the same head.
+inputs:
+    token:
+        description: The job token, to comment.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    round:
+        description: The fix round.
+        required: true
+    before:
+        description: The reviewed commit.
+        required: true
+    state:
+        description: The commit state, `none`, `verified`, or `unverified`.
+        required: false
+        default: ''
+    after:
+        description: The verified commit.
+        required: false
+        default: ''
+    tip:
+        description: The branch tip.
+        required: false
+        default: ''
+runs:
+    using: node24
+    main: main.js

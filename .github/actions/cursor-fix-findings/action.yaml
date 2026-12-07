@@ -1,0 +1,26 @@
+name: Cursor Fix Findings
+description: >-
+    Saves the open Cursor findings on the reviewed commit, with all the replies on their threads,
+    for Claude to read.
+inputs:
+    token:
+        description: The job token, to read the review threads.
+        required: true
+    repository:
+        description: The repository, `owner/name`.
+        required: true
+    pr:
+        description: The PR number.
+        required: true
+    sha:
+        description: The reviewed commit.
+        required: true
+    file:
+        description: The findings file to write.
+        required: true
+outputs:
+    ids:
+        description: The comment IDs of the saved findings, separated by spaces.
+runs:
+    using: node24
+    main: main.js
