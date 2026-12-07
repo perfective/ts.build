@@ -56,7 +56,8 @@ export function packageJsonTask(options, overrides, exports) {
 }
 
 async function subPackages(output) {
-    return glob(`${output}/*/package.json`).then(files => files.map(subPackageName));
+    // Sort the names, because glob returns the files in the order of the file system.
+    return glob(`${output}/*/package.json`).then(files => files.map(subPackageName).sort());
 }
 
 /**

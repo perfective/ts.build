@@ -1,0 +1,14 @@
+{
+    "name": "@fixture/vendor",
+    "version": "1.0.0",
+    "description": "A dependency of the fixtures, to check that the build keeps package imports",
+    "license": "MIT",
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./index.d.ts",
+            "import": "./index.js",
+            "require": "./index.cjs"
+        }
+    }
+}

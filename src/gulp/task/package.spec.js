@@ -127,7 +127,7 @@ describe('packageJson', () => {
 
     describe('packageJson', () => {
         it('returns a "packageJson" task that writes the package.json with the sub-path exports', async () => {
-            createSubPackages('./dist', ['alpha', 'beta']);
+            createSubPackages('./dist', ['beta', 'alpha']);
             await run(subPackageJsonTask('@scope/package'));
 
             const task = packageJsonTask();
@@ -161,6 +161,37 @@ describe('packageJson', () => {
                     },
                 },
             });
+        });
+
+        it('sorts the sub-path exports by name', async () => {
+            createSubPackages('./dist', ['gamma', 'alpha', 'beta', 'Zeta']);
+            await run(subPackageJsonTask('@scope/package'));
+
+            await runPackageJson(packageJsonTask());
+
+            assert.deepEqual(Object.keys(readJson('./dist/package.json').exports), [
+                '.',
+                './Zeta',
+                './alpha',
+                './beta',
+                './gamma',
+            ]);
+        });
+
+        it('keeps the exports of the source package.json first, in their order', async () => {
+            // gulp-json-editor merges the exports into the source package.json, so its keys keep their position.
+            // Only the sub-path exports that the source package.json does not have are sorted.
+            const source = readJson('./package.json');
+            fs.writeFileSync(
+                './package.json',
+                JSON.stringify({ ...source, exports: { './z': './z.js', './b': './b.js' } }),
+            );
+            createSubPackages('./dist', ['z', 'b', 'a']);
+            await run(subPackageJsonTask('@scope/package'));
+
+            await runPackageJson(packageJsonTask());
+
+            assert.deepEqual(Object.keys(readJson('./dist/package.json').exports), ['./z', './b', '.', './a']);
         });
 
         it('writes the root exports when there are no sub-packages', async () => {

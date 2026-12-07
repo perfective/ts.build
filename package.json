@@ -29,7 +29,8 @@
         "lint:prettier": "prettier --write .",
         "lint:prettier:build": "prettier --check .",
         "test": "node --test \"src/**/*.spec.js\"",
-        "test:build": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-exclude=\"src/**/*.spec.js\" --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \"src/**/*.spec.js\""
+        "test:build": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-exclude=\"src/**/*.spec.js\" --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \"src/**/*.spec.js\"",
+        "test:integration": "node --test \"test/**/*.test.js\""
     },
     "peerDependencies": {
         "@babel/core": "^7.29.0 || ^8.1.0",

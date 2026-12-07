@@ -1383,6 +1383,7 @@ Other rules:
 - Request dependency fixes as follow-up commits.
 - Do not put workflow, README, or changelog edits in dependency PRs.
 - When a change alters the behavior of `src/**`, request a matching change in its `*.spec.js` file.
+  When it changes the output of a consumer build, request a matching change in `test/integration/`.
   Do not request new tests on a dependency PR.
 
 ## Verifying changes
@@ -1393,11 +1394,39 @@ Other rules:
 3.  Run `npm run dist` to build the package.
 4.  Run `npm run test:build` to run the unit tests with the 100% coverage thresholds.
     `npm test` runs the tests without coverage.
+5.  Run `npm run test:integration` to build the fixture packages with the `dist/` of step 3.
 
-The unit tests use the built-in `node:test` runner and add no dependencies.
-Each `src/**/*.js` file has a `*.spec.js` file next to it.
-The `source` task of `gulpfile.js` does not copy the `*.spec.js` files into `dist/`.
-Each test file runs in its own process, so a spec can change the working directory to a temporary directory.
+The tests use the built-in `node:test` runner and add no dependencies.
+Each test file runs in its own process, so a test can change the working directory to a temporary directory.
+
+- Unit tests: each `src/**/*.js` file has a `*.spec.js` file next to it.
+  The `source` task of `gulpfile.js` does not copy the `*.spec.js` files into `dist/`.
+- Integration tests: `test/integration/*.test.js` build the projects in `test/fixtures/` with the Gulp CLI.
+    - `dual` is built like `@perfective/common` (ESM, CommonJS, and declarations).
+      `esm` is built like `@perfective/eslint-config` (ESM and declarations, with manual exports).
+    - Each test copies a fixture into a temporary directory
+      and installs this repository's `dist/` as `@perfective/build`, so the build uses the published exports.
+      A TypeScript error in the build log fails the build:
+      the Gulp tasks do not fail on an error in the TypeScript config (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+    - The tests check behavior, not bytes: the output files, the import specifiers of each module,
+      the `package.json` files, `import` and `require` of each entry point in a consumer project,
+      the files that a `require` loads, and a `tsc` check of an ES module and a CommonJS consumer.
+      Each fixture builds two times in the same directory, and the tests check the second build.
+      Another build changes a value and its type before the second build,
+      and checks the changed output and declarations.
+    - The consumer project installs the package that `npm pack` creates from `dist/`,
+      outside the build tree of the fixture, with only the fixture packages that it declares in `dependencies`.
+      A test that needs an optional peer dependency creates another consumer with it.
+      `errors.test.js` checks that a build with an error fails.
+      A consumer process fails the test when it writes to stderr, for example a warning of Node.js.
+    - The assertions in `test/integration/*.test.js` must pass without changes after the Gulp and Babel removal
+      (refer to [ROADMAP.adoc](ROADMAP.adoc)).
+      The build files of the fixtures and the build step in `test/integration/fixture.js` change with it.
+    - A test of a known limitation asserts the correct behavior.
+      It marks itself `todo` (with `t.todo()`) only when it fails with the known error,
+      for example only TS2834 and TS2835 diagnostics.
+      Any other failure fails the run, and the correct result passes as a normal test.
+      When a change fixes the limitation, delete the `todo` branch.
 
 To run one task, use `npx gulp clean` or `npx gulp documentation`.
 

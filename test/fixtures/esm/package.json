@@ -1,0 +1,34 @@
+{
+    "name": "@fixture/esm",
+    "version": "1.0.0",
+    "description": "An ESM-only package, built like @perfective/eslint-config",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/perfective/ts.build.git"
+    },
+    "type": "module",
+    "sideEffects": false,
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "build": "gulp"
+    },
+    "dependencies": {
+        "@fixture/cjs": "1.0.0",
+        "@fixture/vendor": "1.0.0"
+    },
+    "peerDependencies": {
+        "@fixture/peer": "1.0.0"
+    },
+    "peerDependenciesMeta": {
+        "@fixture/peer": {
+            "optional": true
+        }
+    },
+    "devDependencies": {
+        "@fixture/peer": "1.0.0",
+        "@perfective/build": "*"
+    }
+}

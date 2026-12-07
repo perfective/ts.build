@@ -1,0 +1,8 @@
+{
+    "extends": "@perfective/build/tsconfig.strict.json",
+    "compilerOptions": {
+        "rootDir": "./src",
+        "target": "es2017"
+    },
+    "exclude": ["dist"]
+}
