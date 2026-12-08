@@ -22,7 +22,7 @@ jobs:
     # The review-only rules stay here,
     # and a PR description can add a "Review focus" section with more checks.
     # The comment ends with a signature, because it is posted under the maintainer's account.
-    # Cursor starts an agent only for an `@cursoragent` comment from a user linked to Cursor:
+    # Cursor starts an agent only for a mention comment from a user linked to Cursor:
     # it ignores comments from `github-actions[bot]`. So the comment is posted with the maintainer's
     # fine-grained token, and the run uses the maintainer's included Cursor usage.
     # The Cloud Agents API is not used: its runs bill from prepaid credit.
@@ -50,7 +50,7 @@ jobs:
         steps:
             # Only the PR number, the head SHA, and the repository go into the script, through `env`.
             # The PR title, body, and branch name are never used.
-            - name: Post @cursoragent review once for the head
+            - name: Post the Cursor review request once for the head
               id: post
               working-directory: ${{ runner.temp }}
               env:
@@ -82,8 +82,19 @@ jobs:
                       echo "since=${posted}" >> "${GITHUB_OUTPUT}"
                       exit 0
                   fi
+                  # Cursor is now Grok Build. On GitHub, its mention changes from `@cursor` to `@build` on 2026-12-07
+                  # (https://docs.grok.com/build/agents-window/cloud-agent), and the docs do not say
+                  # that the old mentions keep working.
+                  # The request uses the old mention before that date (UTC), and the new one from that date.
+                  # The GitHub App stays "Cursor", so the answers still come from `cursor[bot]`.
+                  # Refer to "The Grok Build mention" in specs/cursor-review.adoc.
+                  if [[ "$(date -u +%F)" < '2026-12-07' ]]; then
+                      mention='@cursoragent'
+                  else
+                      mention='@build'
+                  fi
                   body="$(cat <<EOF
-                  @cursoragent review
+                  ${mention} review
 
                   This is a review-only request for head ${SHA}.
                   Review only that head against AGENTS.md "Code Review Rules",
