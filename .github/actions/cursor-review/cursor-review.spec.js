@@ -31,24 +31,21 @@ function setUp(reads, userRoutes = {}) {
     const dependencies = {
         client: /** @param {string} token */ token => (token === 'pat' ? user : github),
         sleep: /** @param {number} ms */ async ms => sleeps.push(ms),
-        now: () => Date.parse('2026-12-07T00:00:00Z'),
     };
     return { github, user, sleeps, dependencies };
 }
 
 describe('mention', () => {
-    it('is @cursoragent before 2026-12-07 (UTC) and @build from that date', () => {
-        assert.equal(mention(Date.parse('2026-12-06T23:59:59Z')), '@cursoragent');
-        assert.equal(mention(Date.parse('2026-12-07T00:00:00Z')), '@build');
-        assert.equal(mention(Date.parse('2027-01-01T00:00:00Z')), '@build');
+    it('is @cursoragent', () => {
+        assert.equal(mention, '@cursoragent');
     });
 });
 
 describe('requestBody', () => {
     it('starts with the mention, names the head, and ends with the marker', () => {
-        const body = requestBody(sha, '@build');
+        const body = requestBody(sha);
 
-        assert.ok(body.startsWith('@build review\n\nThis is a review-only request for head abcdef01'));
+        assert.ok(body.startsWith('@cursoragent review\n\nThis is a review-only request for head abcdef01'));
         assert.ok(body.includes(`Start the summary with "Reviewed ${sha}."`));
         assert.ok(
             body.endsWith(`*Posted by GitHub Actions (Cursor Review workflow)*\n\n<!-- cursor-review: ${sha} -->`),
@@ -132,7 +129,7 @@ describe('cursorReview', () => {
         await cursorReview(io, dependencies);
 
         assert.deepEqual(user.writes, ['POST /repos/o/r/issues/7/comments']);
-        assert.deepEqual(user.calls[1].payload, { body: requestBody(sha, '@build') });
+        assert.deepEqual(user.calls[1].payload, { body: requestBody(sha) });
         assert.deepEqual(sleeps, [5000]);
         assert.deepEqual(io.lines, [
             `Requested the Cursor review for ${sha} at 2026-12-01T10:00:00Z.`,
