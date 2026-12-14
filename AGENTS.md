@@ -1058,9 +1058,9 @@ It requests a Cursor review of each new head of a PR
 from a branch in this repository, drafts included.
 For the design, the security model, and the setup steps, refer to [the Cursor review spec](specs/cursor-review.adoc).
 
-- The job posts one review request comment for each head SHA.
-  Cursor is now Grok Build, and on GitHub its mention changes from `@cursor` to `@build` on December 7, 2026.
-  Thus, the request starts with `@cursoragent review` before that date (UTC), and with `@build review` from that date.
+- The job posts one `@cursoragent review` comment for each head SHA.
+  Cursor is now Grok Build, and it announced `@build` as its new mention from December 7, 2026.
+  On GitHub, `@build review` still gets no answer, so the request keeps `@cursoragent`.
   The GitHub App is still named Cursor, so its comments still come from `cursor[bot]`.
   The comment has the review-only instructions and a hidden `cursor-review` marker with the SHA.
   A re-run does not post a second comment for the same head.
@@ -1426,7 +1426,7 @@ In this case, obey these rules:
 - At the end, add a blank line and an italic signature that names the agent, for example `*Written by Codex*`.
 - A workflow that posts under the maintainer account also adds a signature.
   The Cursor Review comment ends with `*Posted by GitHub Actions (Cursor Review workflow)*`.
-  Its `@cursoragent` or `@build` mention starts the review, so it is the one exception to the next rule.
+  Its `@cursoragent` mention starts the review, so it is the one exception to the next rule.
 - In other text, refer to the agents by name without an `@` mention.
   The Claude and Publish PR workflows check the raw text for `@claude`, including text in backticks.
 

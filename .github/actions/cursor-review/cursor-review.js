@@ -9,22 +9,12 @@ export const attempts = 9;
 export const interval = 5000;
 
 /**
- * Cursor is now Grok Build. On GitHub, its mention changes from `@cursor` to `@build` on 2026-12-07
- * (https://docs.grok.com/build/agents-window/cloud-agent), and the docs do not say that the old mentions keep working.
- * The request uses the old mention before that date (UTC), and the new one from that date.
- * The GitHub App stays "Cursor", so the answers still come from `cursor[bot]`.
+ * The mention that starts the review.
+ * Cursor is now Grok Build, and its announcement says that `@build` replaces `@cursor` from 2026-12-07.
+ * On GitHub, `@build review` got no answer from 2026-12-09 to 2026-12-12, and `@cursoragent review` still did.
  * Refer to "The Grok Build mention" in specs/cursor-review.adoc.
  */
-export const buildMentionDate = '2026-12-07';
-
-/**
- * The mention that starts the review at the time, in milliseconds since the epoch.
- * @param {number} time
- * @returns {string}
- */
-export function mention(time) {
-    return new Date(time).toISOString().slice(0, 10) < buildMentionDate ? '@cursoragent' : '@build';
-}
+export const mention = '@cursoragent';
 
 /**
  * The marker of the request for a head.
@@ -40,12 +30,11 @@ export function marker(sha) {
  * The review-only rules stay here, and a PR description can add a "Review focus" section with more checks.
  * The comment ends with a signature, because it is posted under the maintainer's account.
  * @param {string} sha
- * @param {string} start The mention that starts the review.
  * @returns {string}
  */
-export function requestBody(sha, start) {
+export function requestBody(sha) {
     return [
-        `${start} review`,
+        `${mention} review`,
         '',
         `This is a review-only request for head ${sha}.`,
         'Review only that head against AGENTS.md "Code Review Rules",',
@@ -104,9 +93,8 @@ export function delays(comments, sha, since) {
  * @param {object} dependencies
  * @param {(token: string) => import('../lib/github.js').GitHub} dependencies.client
  * @param {(milliseconds: number) => Promise<unknown>} dependencies.sleep
- * @param {() => number} dependencies.now
  */
-export async function cursorReview(io, { client, sleep, now }) {
+export async function cursorReview(io, { client, sleep }) {
     const reviewToken = io.input('review-token');
     if (reviewToken === '') {
         throw new Error('The cursor-review environment has no CURSOR_REVIEW_TOKEN secret.');
@@ -132,7 +120,7 @@ export async function cursorReview(io, { client, sleep, now }) {
     let since;
     if (posted === undefined) {
         const created = await user.post(`/repos/${repository}/issues/${number}/comments`, {
-            body: requestBody(sha, mention(now())),
+            body: requestBody(sha),
         });
         since = created.created_at;
         io.info(`Requested the Cursor review for ${sha} at ${since}.`);

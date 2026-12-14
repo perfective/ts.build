@@ -30,7 +30,7 @@ export function isReplies(replies) {
 
 /**
  * The text mentions an agent. A mention starts another agent.
- * `@cursor` also matches `@cursoragent`. Grok Build (formerly Cursor) answers `@build` on GitHub from 2026-12-07.
+ * `@cursor` also matches `@cursoragent`. Grok Build (formerly Cursor) announced `@build` as its new mention.
  * @param {string} body
  * @returns {boolean}
  */

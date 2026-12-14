@@ -58,16 +58,16 @@ Neither this repository nor `eslint-config` has published through `reusable-publ
 [[automated-pr-review]]
 == Automated PR review
 
-Cursor Review requests a Cursor review of each PR head with a mention comment:
-`@cursoragent review` before December 7, 2026, and `@build review` from that date,
-because Cursor is now Grok Build and its GitHub mention changes to `@build`.
+Cursor Review requests a Cursor review of each PR head with an `@cursoragent review` comment.
 Cursor Bugbot, Cursor Automations, and the Cloud Agents API bill outside the included usage,
 and Cursor ignores the comment from `github-actions[bot]`,
 so the comment is posted with the maintainer's fine-grained token.
 Cursor Fix has Claude fix the findings on Renovate PRs and Claude issue PRs, in at most two rounds.
 
-* After the consumers pin a version with the `@build` request,
-remove the date check from `mention` in `.github/actions/cursor-review/cursor-review.js` and keep only `@build`.
+* Switch `mention` in `.github/actions/cursor-review/cursor-review.js` to `@build`
+after a manual `@build review` on a PR gets an answer from Cursor.
+Cursor is now Grok Build, and it announced `@build` as its new mention from December 7, 2026,
+but on GitHub `@build review` got no answer from December 9 to December 12, 2026.
 Confirm that Grok Build still comments as `cursor[bot]` and still answers "Taking a look!".
 * Tell Cursor not to repeat a finding from a resolved thread, or a finding that the maintainer declined,
 unless the new head changes that code.

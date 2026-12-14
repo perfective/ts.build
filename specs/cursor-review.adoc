@@ -14,8 +14,8 @@ toc::[]
 == Summary
 
 * Each new head of a PR from a branch in the repository gets one Cursor review.
-* The Cursor Review workflow posts a review request comment under the maintainer's account:
-  `@cursoragent review` before December 7, 2026, and `@build review` from that date (refer to <<build-mention>>).
+* The Cursor Review workflow posts an `@cursoragent review` comment under the maintainer's account
+  (refer to <<build-mention>>).
   Cursor then reviews the PR as `cursor[bot]`, on the maintainer's included Cursor usage.
 * The comment has the review-only rules.
   The workflow runs from `main`, so a PR cannot change the rules or read the token.
@@ -95,8 +95,7 @@ Thus, the selected design posts the mention as the maintainer.
 It passes `CURSOR_REVIEW_TOKEN` by name.
 
 |`.github/workflows/reusable-cursor-review.yaml`
-|Posts one review request comment for each PR head, then waits for Cursor to acknowledge it.
-The request starts with `@cursoragent review` before December 7, 2026 (UTC), and with `@build review` from that date.
+|Posts one `@cursoragent review` comment for each PR head, then waits for Cursor to acknowledge it.
 The job keeps `environment: cursor-review` and the `cursor-review-<number>` concurrency group.
 
 |`CURSOR_REVIEW_TOKEN`
@@ -147,11 +146,9 @@ The `cursor-review-<number>` concurrency group cancels a waiting request when a 
 The text is in `requestBody` in `.github/actions/cursor-review/cursor-review.js`.
 The workflow runs from `main`, so a change to the text takes effect only after it is merged.
 
-The first line is `@build review` from December 7, 2026 (UTC), and `@cursoragent review` before that date.
-
 [source,text]
 ----
-@build review
+@cursoragent review
 
 This is a review-only request for head <SHA>.
 Review only that head against AGENTS.md "Code Review Rules",
@@ -186,11 +183,13 @@ The cloud agent page (https://docs.grok.com/build/agents-window/cloud-agent) say
 The GitHub integration page (https://docs.grok.com/build/agents-window/integrations/github) says that
 "On GitHub the app is still listed as **Cursor**".
 
-* The docs do not mention `@cursoragent`, and they do not say whether `@cursor` keeps working after December 7.
-  Thus, the request uses `@cursoragent` before 2026-12-07 (UTC), the mention that worked up to then,
-  and `@build` from that date.
-  If the switch happens at another hour, a request near midnight can get no answer:
-  delete the request comment and rerun the job.
+* The docs do not mention `@cursoragent`, and they do not say how long `@cursor` keeps working.
+* After perfective/ts.build#146, the request used `@build review` from December 7, 2026 (UTC).
+  From December 9 to December 12, 2026, Cursor answered none of ten `@build review` requests
+  on perfective/ts.build#155 and perfective/ts.build#156 within 30 seconds.
+  In the same days, `@cursoragent review` on `eslint-config` PRs got an answer from `cursor[bot]` within 30 seconds.
+  Thus, the request uses `@cursoragent` again.
+  Switch to `@build` only after a manual `@build review` on a PR gets an answer.
 * The docs do not name the bot login after the change.
   The app is still Cursor, so the workflows still match `cursor[bot]` only.
   A login that the docs do not name is not added: in Cursor Fix, the login is the trust gate for Claude.
@@ -309,7 +308,7 @@ Do these steps in each repository that gets the Cursor review.
 . Make sure that the Cursor GitHub app has access to the repository
   (GitHub → organization settings → GitHub Apps → Cursor → Repository access).
 . Make sure that your GitHub account is linked to your Cursor account.
-  To test, post `@build review` on an open PR (`@cursoragent review` before December 7, 2026).
+  To test, post `@cursoragent review` on an open PR.
   Cursor must answer "Taking a look!" within a few seconds.
 . Remove other automated reviewers that use the same trigger events, for example the Codex connector.
 
@@ -453,8 +452,7 @@ For the expected grants of the other workflow secrets, refer to the "Secrets" se
 Then open or update a PR from a branch in the repository, and check these items:
 
 * The "Request the Cursor review" check passes.
-* The PR has one `@build review` comment from you, with the signature
-  (`@cursoragent review` before December 7, 2026, UTC).
+* The PR has one `@cursoragent review` comment from you, with the signature.
 * Cursor answers "Taking a look!", and posts its review a few minutes later.
 
 === Troubleshooting
@@ -483,8 +481,7 @@ Do not delete the request comment in this case, because a new request starts a s
 If Cursor answered later, Cursor was slow, and the account is not the cause.
 A rerun fails again: delete the request comment and rerun the job, or push a new head.
 If no answer came, Cursor ignored the comment. Make sure that your GitHub account is linked to Cursor,
-that the Cursor app has access to the repository, and that `@build review` works when you post it manually
-(`@cursoragent review` before December 7, 2026, UTC).
+that the Cursor app has access to the repository, and that `@cursoragent review` works when you post it manually.
 A rerun fails again: after the fix, delete the request comment and rerun the job, or push a new head.
 
 |"No Cursor answer within 30 seconds. The first Cursor comment after the request came after <N> seconds."
@@ -712,9 +709,9 @@ after the round marker, waits for the maintainer or for the next head.
 ** A tag ruleset: only repository admins can create, update, or delete `v*` tags.
 ** A branch ruleset: only `feature/**`, `renovate/**`, `publish-v*`, and `cursor/**` can be created.
 ** Turn off "Allow force pushes" on `main`.
-* **Grok Build mention.** After the consumers pin a version with the `@build` request,
-  remove the date check and keep only `@build` (refer to <<build-mention>>).
-  Confirm the bot login and the acknowledgement text after December 7, 2026.
+* **Grok Build mention.** Switch the request to `@build` after a manual `@build review` gets an answer
+  (refer to <<build-mention>>).
+  Confirm the bot login and the acknowledgement text at that time.
 * **Rollout.** `eslint-config` is done.
   It uses the reusable workflows of this repository,
   pinned to a full commit SHA with the comment `# main`.
