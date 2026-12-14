@@ -13,7 +13,7 @@ on:
             node-version:
                 description: The Node.js version of the build job.
                 type: string
-                default: '26.14.0'
+                default: '26.15.0'
         outputs:
             sha:
                 value: ${{ jobs.verify.outputs.sha }}
