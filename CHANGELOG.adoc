@@ -6,7 +6,7 @@
 ** CommonJS builds no longer fail on default and namespace imports, `export * from`, `export * as ns from`,
 side-effect imports, and dynamic `import()`.
 ** A `require()` call without arguments no longer fails the build.
-* Upgraded `glob` to `15.0.9`.
+* Upgraded `glob` to `15.0.10`.
 * Patched `prettier` to `3.10.3`.
 * Documented the `require()` calls that `babelPluginRequireExtension` supports in the README.
 * Moved the logic of the reusable GitHub Actions workflows into JavaScript actions in `.github/actions/`.
