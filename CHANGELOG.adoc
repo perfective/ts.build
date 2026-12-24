@@ -1,5 +1,17 @@
 = Changelog
 
+== v0.25.0
+
+* Fixed `babelPluginRequireExtension` to append `.cjs` to each relative `require()` call.
+** CommonJS builds no longer fail on default and namespace imports, `export * from`, `export * as ns from`,
+side-effect imports, and dynamic `import()`.
+** A `require()` call without arguments no longer fails the build.
+* Upgraded `glob` to `15.0.9`.
+* Patched `prettier` to `3.10.3`.
+** Raised the `prettier` peer dependency to `^3.10.3`.
+* Documented the `require()` calls that `babelPluginRequireExtension` supports in the README.
+
+
 == v0.24.0
 
 * Patched `glob` to `14.0.7`.
