@@ -27,7 +27,7 @@ on:
             node-version:
                 description: The Node.js version of the job that runs Claude.
                 type: string
-                default: '26.15.0'
+                default: '26.15.1'
             model:
                 description: The Claude model.
                 type: string
