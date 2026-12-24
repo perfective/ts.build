@@ -289,10 +289,13 @@ so `'./dir'` becomes `'./dir.js'`.
 === `babelPluginRequireExtension`
 
 The plugin itself (not a factory).
-It rewrites the string literal path of a `require()` call that initializes a variable
-by appending `.cjs` (e.g., `const a = require('./a')` becomes `const a = require('./a.cjs')`).
-Other `require()` calls with a string literal path fail the build (see <<_limitations>>);
-calls with a non-literal argument (e.g., `require(name)`) are left unchanged.
+It rewrites the relative string literal path of each `require()` call by appending `.cjs`
+(e.g., `const a = require('./a')` becomes `const a = require('./a.cjs')`,
+and `__importDefault(require('./a'))` becomes `__importDefault(require('./a.cjs'))`).
+Thus, it supports the `require()` calls that TypeScript emits for named, default, namespace, and side-effect imports,
+`export * from`, `export * as ns from`, and dynamic `import()`.
+Package paths (e.g., `require('package')`), paths with a `.js`, `.cjs`, or `.mjs` extension,
+calls with a non-literal argument (e.g., `require(name)`), and `require()` without arguments are left unchanged.
 It does not check for directories,
 so `const dir = require('./dir')` becomes `const dir = require('./dir.cjs')`.
 
@@ -301,22 +304,6 @@ so `const dir = require('./dir')` becomes `const dir = require('./dir.cjs')`.
 * Import directories by their index file (`'./dir/index'` instead of `'./dir'`):
 the CommonJS output never resolves directories,
 and the ES module output does not resolve them when `outDir` is set.
-* `babelPluginRequireExtension` supports only a `require()` call that initializes a variable
-(`const`, `let`, or `var`, e.g., `const a_1 = require('./a')`).
-TypeScript emits this form for named imports and for `export { x } from` (`var a_1 = require('./a')`).
-Any other `require()` call with a string literal argument (including a package path) fails the build
-with "Cannot read properties of undefined (reading 'arguments')".
-`cjsBuild()` always sets `esModuleInterop: true`,
-so TypeScript emits such calls in every CommonJS build for:
-** default imports (`__importDefault(require('./a'))`);
-** namespace imports (`__importStar(require('./a'))`);
-** `export * from` (`__exportStar(require('./a'), exports)`);
-** `export * as ns from` (`exports.ns = __importStar(require('./a'))`,
-an assignment that fails even without `esModuleInterop`);
-** side-effect imports (`require('./a')`);
-** dynamic `import()`.
-* `babelPluginRequireExtension` also fails the build on a `require()` call without arguments
-("Cannot read properties of undefined (reading 'isStringLiteral')").
 * Dynamic `import()` expressions in ES modules are not changed.
 * Other file extensions are not recognized: `'./data.json'` becomes `'./data.json.js'` in the ES module output
 (with `'js'`) and `'./data.json.cjs'` in the CommonJS output.
@@ -419,7 +406,7 @@ Default entry fields: `main: './index.cjs'`, `module: './index.js'`, `types: './
 ----
 {
     "devDependencies": {
-        "prettier": "^3.10.1"
+        "prettier": "^3.10.3"
     }
 }
 ----

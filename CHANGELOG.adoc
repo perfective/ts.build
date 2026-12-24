@@ -1,8 +1,27 @@
 = Changelog
 
+== v0.25.0
+
+* Fixed `babelPluginRequireExtension` to append `.cjs` to each relative `require()` call.
+** CommonJS builds no longer fail on default and namespace imports, `export * from`, `export * as ns from`,
+side-effect imports, and dynamic `import()`.
+** A `require()` call without arguments no longer fails the build.
+* Upgraded `glob` to `15.0.10`.
+* Patched `prettier` to `3.10.3`.
+* Documented the `require()` calls that `babelPluginRequireExtension` supports in the README.
+* Moved the logic of the reusable GitHub Actions workflows into JavaScript actions in `.github/actions/`.
+** The workflows load the actions from their own commit with `$/`,
+so they need GitHub Actions runner 2.336.0 or later.
+* Added the `run-integration-tests` input to the `reusable-ci.yaml` and `reusable-publish.yaml` workflows.
+
+
 == v0.24.0
 
 * Patched `glob` to `14.0.7`.
+* Added reusable GitHub Actions workflows:
+`reusable-ci.yaml`, `reusable-publish.yaml`, `reusable-claude.yaml`, `reusable-dependency-review.yaml`,
+`reusable-cursor-fix.yaml`, `reusable-cursor-review.yaml`, `reusable-workflow-change.yaml`,
+`reusable-publish-pr.yaml`, and `reusable-issue-queue.yaml`.
 
 
 == v0.23.1
