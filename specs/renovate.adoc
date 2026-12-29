@@ -41,7 +41,7 @@ Documentation in this repository uses https://sembr.org/[semantic line breaks]
   `rangeStrategy: bump` so pins in `package.json` move with the lockfile;
   labels for review triage and security.
 * Lock file maintenance is enabled.
-  The maintainer requests `Update package-lock.json` from the Dependency Dashboard.
+  The maintainer requests `Update package-lock.json dependencies` from the Dependency Dashboard.
   Renovate then regenerates `package-lock.json` in one PR.
   This PR is the only path for transitive updates;
   the Publish commit only sets the version and ships the lockfile that was reviewed on `main`.

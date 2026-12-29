@@ -14,7 +14,8 @@ The input is one of these:
 - A package name, for example `gulp-typescript`, with an optional target version.
 - A Renovate PR number.
 
-For a lock file maintenance PR (the `renovate/lock-file-maintenance` branch, titled `Update package-lock.json`),
+For a lock file maintenance PR
+(the `renovate/lock-file-maintenance` branch, titled `Update package-lock.json dependencies`),
 follow [Lock file maintenance](#lock-file-maintenance) instead of steps 1 to 5.
 
 Obey the branch, commit, and verification rules in `AGENTS.md`.
@@ -249,7 +250,7 @@ Renovate deletes the lockfile and makes it again, so a version can go up or down
     - For a major version change of a transitive package, read its release notes as in step 3.
       For other transitive changes, the notes are not required.
 4.  Verify as in step 6.
-5.  Suggest the squash title `Update package-lock.json`, without a body.
+5.  Suggest the squash title `Update package-lock.json dependencies`, without a body.
     The lockfile is not in the published package, so the changelog gets no bullet for this PR.
 
 In CI, the sequence check in step 1 and the release notes in step 3 do not apply to this PR.

@@ -93,7 +93,7 @@ For these updates, keep the label, and write in the report that you kept it.
 
 Select the verb in the title from the SemVer level of the version change: `Patch`, `Update`, or `Upgrade`.
 Do not use backticks in the title, for example `Update @babel/core to v7.29.6`.
-A lock file maintenance PR has the title `Update package-lock.json` and no body.
+A lock file maintenance PR has the title `Update package-lock.json dependencies` and no body.
 
 For packages that move together with `npm install --force`,
 name the package that needs the others in the title,
@@ -115,7 +115,8 @@ Write one bullet for each dependency, with backticks around the package and the 
 ```
 
 Write a behavior change that consumers can see as a nested bullet.
-A lock file maintenance PR (`Update package-lock.json`) gets no bullet: the lockfile is not in the published package.
+A lock file maintenance PR (`Update package-lock.json dependencies`) gets no bullet:
+the lockfile is not in the published package.
 Put two blank lines between versions.
 Do not include changes to CI, workflows, Renovate, `AGENTS.md`, or `ROADMAP.adoc`.
 
