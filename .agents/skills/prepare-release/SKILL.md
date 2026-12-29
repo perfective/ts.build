@@ -95,7 +95,8 @@ npm version <version> --no-git-tag-version
 This command sets the version in `package.json` and `package-lock.json`, and changes nothing else.
 Do not run `npm update` or `npm install`:
 the Publish commit ships the lockfile that was reviewed on `main`.
-Renovate refreshes the transitive dependencies in its weekly lock file maintenance PR.
+Renovate refreshes the transitive dependencies in the lock file maintenance PR
+that the maintainer requests from the Dependency Dashboard.
 
 Make sure that the `peerDependencies` ranges agree with the installed versions.
 
