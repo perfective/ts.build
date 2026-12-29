@@ -161,7 +161,7 @@ The Gulp ESM and CJS tasks send the files through `gulp-babel`.
     - Patch update: `Patch <package> to v<X.Y.Z>`.
     - Minor update: `Update`.
     - Major update: `Upgrade`.
-    - Lock file maintenance (only `package-lock.json` changes): `Refresh the lockfile`.
+    - Lock file maintenance (only `package-lock.json` changes): `Update package-lock.json`.
 - Keep the `(#N)` suffix that GitHub adds to squash commits.
 - While this package is at `v0`:
     - Use a minor version change for breaking changes.
@@ -412,8 +412,9 @@ It can open separate PRs for major and minor updates to the same dependency.
 Maintainers merge the PRs and do the config migrations.
 The `bump` strategy updates the `package.json` range and the lockfile together.
 The Dependency Dashboard is the backlog.
-Each week, Renovate also opens a lock file maintenance PR (`lockFileMaintenance`),
-titled `Refresh the lockfile`, on the `renovate/lock-file-maintenance` branch.
+Lock file maintenance (`lockFileMaintenance`) is enabled.
+The maintainer requests `Update package-lock.json` from the Dependency Dashboard.
+Renovate then opens that PR on the `renovate/lock-file-maintenance` branch.
 This PR regenerates `package-lock.json` and is the only path for transitive dependency updates.
 The release does not update the dependencies in the lockfile.
 [The Renovate spec](specs/renovate.adoc) describes the planned controller.
